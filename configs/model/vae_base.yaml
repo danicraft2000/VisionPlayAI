@@ -1,0 +1,4 @@
+# VAE completo: 16 canais latentes, mais detalhe. Para GPUs de 12 GB ou mais.
+model:
+  vae: {in_ch: 3, base: 64, mults: [1, 2, 4, 4], blocks: 2, z_ch: 16, time_down: [true, true, false]}
+  disc: {base: 64, layers: 3}

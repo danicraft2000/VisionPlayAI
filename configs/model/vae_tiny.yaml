@@ -1,0 +1,4 @@
+# VAE minúsculo: só para testar na CPU (python -m visionengine smoke).
+model:
+  vae: {in_ch: 3, base: 16, mults: [1, 2, 2, 2], blocks: 1, z_ch: 4, time_down: [true, true, false]}
+  disc: {base: 16, layers: 2}

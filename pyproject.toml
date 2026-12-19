@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "visionengine"
+version = "0.5.0"
+description = "Motor de vídeo por IA do VisionPlay (Beta não oficial): VAE 3D causal, DiT, rectified flow, canal 24 horas"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "PyYAML>=6.0"]
+
+[project.optional-dependencies]
+train = ["torch>=2.3", "ninja>=1.11", "triton>=3.0; sys_platform == 'linux'", "tzdata; sys_platform == 'win32'"]
+test = ["pytest>=8"]
+
+[project.scripts]
+visionengine = "visionengine.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["visionengine*"]
+
+[tool.setuptools.package-data]
+visionengine = ["csrc/*", "channel/acervo.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["slow: testes que compilam a extensão ou treinam (rodam por padrão; pule com -m 'not slow')"]

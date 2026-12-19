@@ -1,0 +1,42 @@
+# Regras antifraude do VisionPlay. No site (sem servidor) elas são demonstração;
+# aqui o módulo visionengine/credits.py aplica as que dependem só do motor.
+limits:
+  free_accounts_per_device: 1
+  plan_switch_cooldown_min: 5      # troca de plano só a cada 5 minutos (simulação do Beta)
+  paid_devices_at_once: 3          # conta paga não se compartilha
+  max_spend_per_minute: 2000       # acima disso parece robô: bloqueia e pede verificação
+  ledger_keep_site: 200            # o site guarda os 200 últimos movimentos; o servidor guarda todos
+
+disposable_email_domains:
+  - mailinator.com
+  - 10minutemail.com
+  - guerrillamail.com
+  - tempmail.com
+  - temp-mail.org
+  - yopmail.com
+  - trashmail.com
+  - sharklasers.com
+  - getnada.com
+  - dispostable.com
+
+rules:
+  - title: Uma conta Free por pessoa e por dispositivo
+    desc: Criar várias contas para somar créditos grátis bloqueia todas elas.
+  - title: E-mail e telefone verificados
+    desc: E-mails descartáveis são recusados no cadastro.
+  - title: Créditos são pessoais
+    desc: Não podem ser vendidos, transferidos nem somados entre contas.
+  - title: Créditos não acumulam
+    desc: Na renovação o saldo volta ao valor do plano. A emergência vale só dentro da semana.
+  - title: Registro de uso à prova de alteração
+    desc: Cada movimento entra num registro encadeado por SHA-256. Se alguém mexer, os créditos congelam.
+  - title: Teto por janela de uso
+    desc: Mesmo com saldo, cada janela de 5 a 10 horas tem um limite. Isso impede robôs de gastar tudo de uma vez.
+  - title: Troca de plano com intervalo
+    desc: Na simulação do Beta, só dá para trocar de plano a cada 5 minutos.
+  - title: Estorno fraudulento
+    desc: Contestar uma cobrança legítima cancela o plano e bane a conta. Pagamentos estão desligados no Beta.
+  - title: Conta paga não se compartilha
+    desc: Muitos dispositivos ao mesmo tempo bloqueiam a sessão.
+  - title: Cupons de uso único
+    desc: Códigos promocionais valem uma vez por pessoa e são conferidos no servidor.

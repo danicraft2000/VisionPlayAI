@@ -1,0 +1,512 @@
+{
+ "NEWS": [
+  [
+   "Chuva forte alaga ruas da Zona Norte de Porto Claro",
+   "rain"
+  ],
+  [
+   "Nova linha de ônibus elétrico começa a circular na capital",
+   "traffic"
+  ],
+  [
+   "Feira de tecnologia reúne 300 startups no centro de convenções",
+   "tech"
+  ],
+  [
+   "Preço do tomate sobe 12% e pesa no bolso do consumidor",
+   "market"
+  ],
+  [
+   "Escola pública de Serra Alta vence olimpíada de robótica",
+   "school"
+  ],
+  [
+   "Campanha de vacinação contra a gripe é ampliada para todas as idades",
+   "health"
+  ],
+  [
+   "Ponte histórica de Vale Verde passa por restauração",
+   "city"
+  ],
+  [
+   "Festival de inverno movimenta hotéis e restaurantes da serra",
+   "culture"
+  ],
+  [
+   "Frente fria derruba as temperaturas no fim de semana",
+   "weather"
+  ],
+  [
+   "Mutirão retira duas toneladas de lixo da praia do Farol",
+   "nature"
+  ],
+  [
+   "Hospital regional inaugura nova ala de pediatria",
+   "health"
+  ],
+  [
+   "Moradores pedem mais iluminação na praça do bairro Aurora",
+   "city"
+  ],
+  [
+   "Cooperativa de agricultores bate recorde na colheita de café",
+   "nature"
+  ],
+  [
+   "Biblioteca municipal ganha acervo digital e abre até as 22h",
+   "culture"
+  ],
+  [
+   "Obras no viaduto mudam o trânsito a partir de segunda-feira",
+   "traffic"
+  ],
+  [
+   "Universidade cria sensor barato para avisar sobre enchentes",
+   "tech"
+  ],
+  [
+   "Feira livre de Nova Aurora completa 50 anos",
+   "market"
+  ],
+  [
+   "Projeto ensina programação para idosos em centros comunitários",
+   "school"
+  ],
+  [
+   "Parque estadual reabre trilhas depois das chuvas",
+   "nature"
+  ],
+  [
+   "Porto de Porto Claro registra movimento recorde de cargas",
+   "city"
+  ],
+  [
+   "Comércio abre 1.200 vagas temporárias para o fim de ano",
+   "market"
+  ],
+  [
+   "Ciclovia nova liga a zona sul ao centro em 20 minutos",
+   "traffic"
+  ],
+  [
+   "Orquestra jovem se apresenta de graça no teatro municipal",
+   "culture"
+  ],
+  [
+   "Calor de 35 graus lota parques e piscinas públicas",
+   "weather"
+  ]
+ ],
+ "NOTES": [
+  "Rodízio de carros suspenso no feriado",
+  "Postos de saúde abrem no sábado",
+  "Inscrições abertas para cursos gratuitos",
+  "Linha 4 do metrô terá horário estendido",
+  "Prazo para regularizar o título termina sexta",
+  "Feira de adoção de animais no domingo"
+ ],
+ "REPORTERS": [
+  "Lia Prado",
+  "Caio Torres",
+  "Marina Bento",
+  "Téo Ramos",
+  "Júlia Faria",
+  "Davi Lemos",
+  "Nina Couto",
+  "Enzo Paiva"
+ ],
+ "GUESTS": [
+  "Helena Dias, secretária de Obras",
+  "Otávio Reis, pesquisador",
+  "Sara Mota, economista",
+  "Paula Viana, médica",
+  "Lucas Brito, diretor do festival",
+  "Renata Luz, urbanista"
+ ],
+ "CITIES": [
+  "Porto Claro",
+  "Vale Verde",
+  "Serra Alta",
+  "Nova Aurora",
+  "Planalto",
+  "Farol"
+ ],
+ "TOPIC_WORDS": [
+  [
+   "tr[aâ]nsito|mobilidade|[oô]nibus",
+   "traffic"
+  ],
+  [
+   "clima|tempo|chuva",
+   "rain"
+  ],
+  [
+   "economia|pre[cç]o|mercado|emprego",
+   "market"
+  ],
+  [
+   "tecnologia|ci[eê]ncia|inova",
+   "tech"
+  ],
+  [
+   "sa[uú]de|hospital|vacina",
+   "health"
+  ],
+  [
+   "educa|escola|ensino",
+   "school"
+  ],
+  [
+   "cultura|arte|m[uú]sica|teatro",
+   "culture"
+  ],
+  [
+   "ambiente|natureza|praia|rio",
+   "nature"
+  ],
+  [
+   "cidade|bairro|obra",
+   "city"
+  ]
+ ],
+ "TEAMS": [
+  [
+   "Atlético Vale Verde",
+   "AVV",
+   "#2e9d5b"
+  ],
+  [
+   "Porto Claro FC",
+   "PCF",
+   "#2f74e0"
+  ],
+  [
+   "Serra Alta EC",
+   "SAE",
+   "#d0453a"
+  ],
+  [
+   "União Aurora",
+   "UNA",
+   "#f2c230"
+  ],
+  [
+   "Real Planalto",
+   "RPL",
+   "#8a52c9"
+  ],
+  [
+   "Maré EC",
+   "MAR",
+   "#1aa39a"
+  ],
+  [
+   "Estrela do Vale",
+   "EDV",
+   "#ec8a2f"
+  ],
+  [
+   "Nova Aurora FC",
+   "NAF",
+   "#e8edf2"
+  ]
+ ],
+ "DOC_SERIES": {
+  "p-td-brasil": [
+   "As nascentes",
+   "O caminho do rio",
+   "Gente da serra",
+   "Cerrado em flor",
+   "O sertão que canta",
+   "Mangues e marés",
+   "Floresta de pé",
+   "Cidades do interior",
+   "Estradas de terra",
+   "A volta das chuvas"
+  ],
+  "p-td-oceanos": [
+   "Recifes de coral",
+   "Correntes frias",
+   "Gigantes do mar",
+   "Luz no fundo",
+   "Tartarugas viajantes",
+   "Ilhas e ventos",
+   "O plâncton que alimenta tudo",
+   "Noite no recife"
+  ],
+  "p-td-cidades": [
+   "Os túneis do metrô",
+   "Mercados de madrugada",
+   "A rede de água",
+   "Telhados verdes",
+   "Quem acende a cidade",
+   "O caminho do lixo",
+   "A central do trânsito"
+  ],
+  "p-pa-inv": [
+   "Para onde vai a chuva",
+   "O preço da passagem",
+   "Quem cuida das pontes",
+   "A conta de luz por dentro",
+   "Escolas que viraram exemplo"
+  ]
+ },
+ "DOC_GENERIC": {
+  "land": [
+   "Primeiros passos",
+   "Terra e água",
+   "Vozes do lugar",
+   "Estações",
+   "Memórias",
+   "O futuro da paisagem"
+  ],
+  "ocean": [
+   "A superfície",
+   "Águas rasas",
+   "Vida no recife",
+   "Mar aberto",
+   "As profundezas",
+   "O retorno"
+  ],
+  "city": [
+   "A cidade acorda",
+   "Bastidores",
+   "Quem faz funcionar",
+   "Os números",
+   "Problemas e soluções",
+   "O amanhã"
+  ]
+ },
+ "DOC_PARTS": {
+  "land": [
+   "Amanhecer",
+   "A paisagem",
+   "Quem vive aqui",
+   "O desafio",
+   "O que fica"
+  ],
+  "ocean": [
+   "Superfície",
+   "Águas rasas",
+   "O recife",
+   "Mar aberto",
+   "Profundezas"
+  ],
+  "city": [
+   "A cidade dorme",
+   "Os bastidores",
+   "Quem trabalha",
+   "Os números",
+   "O amanhã"
+  ]
+ },
+ "QUADROS": [
+  [
+   "Desafio da plateia",
+   "plateia"
+  ],
+  [
+   "Musical ao vivo",
+   "musical"
+  ],
+  [
+   "Entrevista no sofá",
+   "sofa"
+  ],
+  [
+   "Receita relâmpago",
+   "cozinha"
+  ],
+  [
+   "Quiz de 1 minuto",
+   "quiz"
+  ],
+  [
+   "Talentos da casa",
+   "musical"
+  ],
+  [
+   "Bastidores do palco",
+   "plateia"
+  ],
+  [
+   "Dança dos convidados",
+   "musical"
+  ]
+ ],
+ "COZINHA": [
+  [
+   "Entrada fresca",
+   "cozinha"
+  ],
+  [
+   "Prato principal",
+   "cozinha"
+  ],
+  [
+   "Sobremesa da casa",
+   "cozinha"
+  ],
+  [
+   "Dica de feira",
+   "cozinha"
+  ],
+  [
+   "Pergunta do público",
+   "sofa"
+  ]
+ ],
+ "QUIZ": [
+  [
+   "Rodada de aquecimento",
+   "quiz"
+  ],
+  [
+   "Rodada de geografia",
+   "quiz"
+  ],
+  [
+   "Rodada de música",
+   "quiz"
+  ],
+  [
+   "Rodada final",
+   "quiz"
+  ],
+  [
+   "Prêmio da noite",
+   "plateia"
+  ]
+ ],
+ "ADS": [
+  {
+   "brand": "Café Serra Alta",
+   "line": "Torrado na montanha",
+   "color": "#6b3a24",
+   "ink": "#ffe9c9",
+   "shape": "cup"
+  },
+  {
+   "brand": "Refri Maré",
+   "line": "Gelado do jeito certo",
+   "color": "#0f7ea8",
+   "ink": "#e8fbff",
+   "shape": "can"
+  },
+  {
+   "brand": "Tênis Pulso",
+   "line": "Corra a cidade",
+   "color": "#20232a",
+   "ink": "#e9ff70",
+   "shape": "shoe"
+  },
+  {
+   "brand": "Forno Vivo",
+   "line": "Pizza em 30 minutos",
+   "color": "#b8401f",
+   "ink": "#fff1d6",
+   "shape": "box"
+  },
+  {
+   "brand": "Ótica Lúmen",
+   "line": "Enxergue o detalhe",
+   "color": "#e8e1d5",
+   "ink": "#1d2a33",
+   "shape": "glasses"
+  },
+  {
+   "brand": "Conta Aurora",
+   "line": "Conta digital sem tarifa",
+   "color": "#123f63",
+   "ink": "#9fe7ff",
+   "shape": "card"
+  },
+  {
+   "brand": "Mercado Cesta Cheia",
+   "line": "Ofertas toda quarta",
+   "color": "#2f7d32",
+   "ink": "#fff7d1",
+   "shape": "bag"
+  },
+  {
+   "brand": "Fone Onda",
+   "line": "Som sem fio o dia todo",
+   "color": "#4b2a77",
+   "ink": "#f3e8ff",
+   "shape": "phones"
+  }
+ ],
+ "CHAT": {
+  "telejornal": [
+   "Boa noite, equipe!",
+   "Aqui em Vale Verde também choveu muito",
+   "Que matéria importante",
+   "Assisto todo dia",
+   "A apresentadora de IA manda bem",
+   "Manda um salve pra Serra Alta!",
+   "Quando volta a previsão do tempo?",
+   "Essa ponte precisava mesmo de reforma",
+   "Ótima entrevista",
+   "Informação sem enrolação"
+  ],
+  "esportes": [
+   "Que golaço!",
+   "Juiz, olha o VAR!",
+   "Vamos, Porto Claro!",
+   "Esse time tá voando",
+   "Mostra o replay de novo",
+   "Análise perfeita",
+   "Quem ganha a rodada?",
+   "Defesa absurda do goleiro",
+   "Tabela embolada demais",
+   "Vai ter virada"
+  ],
+  "documentario": [
+   "Que imagens lindas",
+   "Aprendendo muito hoje",
+   "Narração muito calma",
+   "Quero visitar esse lugar",
+   "Próximo capítulo é amanhã?",
+   "A natureza é incrível",
+   "Assistindo com meus filhos",
+   "Que trilha sonora boa"
+  ],
+  "entretenimento": [
+   "Kkkk muito bom",
+   "Essa plateia é animada",
+   "Quero participar do quiz",
+   "Que receita fácil",
+   "Canta mais uma!",
+   "Melhor programa da noite",
+   "Alguém sabe a resposta?",
+   "Que apresentadora carismática"
+  ]
+ },
+ "NICKS": [
+  "ana_vv",
+  "rafa10",
+  "dudu.tv",
+  "mari_sa",
+  "joao.pc",
+  "bia_luz",
+  "gui_play",
+  "leo_serra",
+  "carol.m",
+  "pedrinho",
+  "tati_n",
+  "vini.aurora",
+  "lu_costa",
+  "fefe",
+  "marcos_r",
+  "nanda"
+ ],
+ "NICK_COLORS": [
+  "#7cd4ff",
+  "#ffd23f",
+  "#ff9ec7",
+  "#9be89b",
+  "#ffb37a",
+  "#c7b4ff",
+  "#7ef0e0"
+ ]
+}

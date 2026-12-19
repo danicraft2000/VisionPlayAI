@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "visionengine.dataset/1",
+  "title": "Manifesto de clipes para treinar o VisionEngine",
+  "description": "Cada clipe tem legenda, gênero e licença. Clipes sem licença aceita ficam fora do treino.",
+  "type": "object",
+  "required": [
+    "schema",
+    "items"
+  ],
+  "properties": {
+    "schema": {
+      "const": "visionengine.dataset/1"
+    },
+    "root": {
+      "type": "string"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": [
+        "path",
+        "caption",
+        "genre",
+        "license"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "genre": {
+          "enum": [
+            "telejornal",
+            "esportes",
+            "documentario",
+            "entretenimento",
+            "comercial",
+            "chamada",
+            ""
+          ]
+        },
+        "channel": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "license": {
+          "enum": [
+            "Própria (eu gravei ou criei)",
+            "Licenciada (tenho contrato)",
+            "Creative Commons BY",
+            "Creative Commons BY-SA",
+            "CC0 / domínio público",
+            "own",
+            "licensed",
+            "cc-by",
+            "cc-by-sa",
+            "cc0",
+            "public-domain",
+            "synthetic"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    }
+  }
+}

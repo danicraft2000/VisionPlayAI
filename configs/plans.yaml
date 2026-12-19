@@ -1,0 +1,60 @@
+# Planos do VisionPlay Beta (V.0.5.0 · Início da História).
+# Os mesmos valores do site (docs/js/core.js, VP.PLANS). Pagamentos desligados no Beta.
+beta:
+  version: "0.5.0"
+  codename: "Início da História"
+  payments_enabled: false
+
+cost:
+  seconds_per_credit: 10        # 1 crédito = 10 segundos de vídeo em 480p
+  resolution_multiplier:
+    480p: 1
+    720p: 2                     # 720p custa o dobro
+
+lead_time_min: 120              # a IA gera cada episódio 2 horas antes de ir ao ar
+
+plans:
+  free:
+    name: Free
+    price_brl: 0.00
+    credits: 60
+    period: month               # Free: poucos créditos por mês
+    window_hours: 10            # janela de uso renova a cada 10 h
+    window_pct: 50              # cada janela usa até 50% dos créditos (30)
+    emergency_week: 5           # créditos de emergência por semana
+    channels: 1
+    programs: 3
+    max_res: 480p
+  plus:
+    name: Plus
+    price_brl: 24.90
+    credits: 400
+    period: week
+    window_hours: 8
+    window_pct: 30
+    emergency_week: 40
+    channels: 1
+    programs: 10
+    max_res: 720p
+  pro:
+    name: Pro
+    price_brl: 59.90
+    credits: 1200
+    period: week
+    window_hours: 6
+    window_pct: 25
+    emergency_week: 120
+    channels: 3
+    programs: 30
+    max_res: 720p
+  studio:
+    name: Studio
+    price_brl: 199.90
+    credits: 4000
+    period: week
+    window_hours: 5
+    window_pct: 20
+    emergency_week: 400
+    channels: 10
+    programs: 100
+    max_res: 720p

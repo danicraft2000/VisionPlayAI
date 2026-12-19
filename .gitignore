@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+
+# Treinos, vídeos gerados e dados (ficam no seu PC, não no GitHub)
+runs/
+out/
+dados/
+*.pt
+*.safetensors
+*.mp4
+seg_*.ts
+*.m3u8
+
+# Pacotes de canal exportados do VisionStudio (podem ter instruções pessoais)
+canal-*.json
+
+# Sistema
+.DS_Store
+Thumbs.db

@@ -1,0 +1,29 @@
+# VAE numa GPU de 8 GB (ex.: RTX 3060 Ti / 4060). O VAE é convolucional: treina em 256x144
+# e funciona em qualquer resolução múltipla de 8.
+inherit: ../model/vae_small.yaml
+device: auto
+seed: 0
+data:
+  source: synthetic          # troque para manifest quando tiver os seus clipes com licença
+  manifest: dados/manifest.json
+  size: [256, 144]
+  frames: 17                 # 1 + 4k quadros
+  fps: 12
+  synthetic_n: 20000
+  workers: 2
+train:
+  steps: 60000
+  batch_size: 1
+  grad_accum: 4
+  lr: 1.0e-4
+  lr_disc: 1.0e-4
+  warmup: 500
+  precision: auto            # bf16 nas RTX 30/40, fp16 nas RTX 20
+  grad_clip: 1.0
+  kl_weight: 1.0e-6
+  gan_weight: 0.1
+  disc_start: 20000          # o discriminador entra depois que a reconstrução estabiliza
+  calib_batches: 64
+  log_every: 50
+  save_every: 2000
+  sample_every: 2000

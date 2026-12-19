@@ -1,0 +1,4 @@
+# DiT base (~300 M): GPUs de 24 GB.
+model:
+  text: {dim: 512, depth: 8, heads: 8, max_len: 77, vocab_size: 16384}
+  dit: {dim: 768, depth: 24, heads: 12, patch: [1, 2, 2], num_genres: 8, num_channels: 128, grad_checkpoint: true}

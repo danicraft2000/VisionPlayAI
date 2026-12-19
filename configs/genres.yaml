@@ -1,0 +1,27 @@
+# Gêneros que a IA aprende. Os ids são os formatos do VisionStudio.
+# Para treinar bem: dezenas de referências legendadas por gênero (meta inicial: 50).
+genres:
+  telejornal:
+    label: Telejornais
+    parts: Matérias
+    caption_hint: "telejornal: apresentador na bancada, tarja com manchete, reportagem na rua"
+  esportes:
+    label: Esportes
+    parts: Blocos
+    caption_hint: "esportes: gramado visto do alto, jogadores, bola, placar na tela"
+  documentario:
+    label: Documentários
+    parts: Partes
+    caption_hint: "documentário: paisagem, câmera lenta e calma, luz natural"
+  entretenimento:
+    label: Entretenimento
+    parts: Quadros
+    caption_hint: "entretenimento: palco de auditório, luzes coloridas, plateia"
+  comercial:
+    label: Comerciais
+    parts: Spot
+    caption_hint: "comercial: produto em destaque girando, fundo colorido, faixa com a marca"
+  chamada:
+    label: Chamadas
+    parts: Spot
+    caption_hint: "chamada: faixas em movimento, título do programa com dia e horário"

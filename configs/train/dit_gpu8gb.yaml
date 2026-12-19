@@ -1,0 +1,32 @@
+# DiT numa GPU de 8 GB. Usa o VAE treinado em runs/vae_gpu8gb.
+# Com --channel canal-x.json: se já existir o modelo base (runs/dit_gpu8gb), faz o ajuste fino
+# LoRA do canal em runs/canal-<endereço>; se não existir, treina o modelo inteiro com o canal.
+inherit: ../model/dit_small.yaml
+device: auto
+seed: 0
+vae_dir: runs/vae_gpu8gb
+data:
+  source: synthetic
+  manifest: dados/manifest.json
+  size: [256, 144]           # múltiplos de 16; o FFmpeg amplia para 480p na saída
+  frames: 17
+  fps: 12
+  synthetic_n: 50000
+  synthetic_channels: 0
+  workers: 2
+train:
+  steps: 200000
+  batch_size: 2
+  grad_accum: 4
+  lr: 2.0e-4
+  weight_decay: 0.01
+  warmup: 1000
+  precision: auto
+  grad_clip: 1.0
+  ema_decay: 0.9995
+  cond_dropout: 0.1          # 10% sem legenda: é o que permite a guia (CFG)
+  context_prob: 0.3          # 30% com quadros de contexto: ensina a continuar vídeos longos
+  log_every: 50
+  save_every: 2000
+  sample_every: 5000
+  lora: {enabled: true, rank: 16, alpha: 16, lr: 1.0e-4, steps: 3000}

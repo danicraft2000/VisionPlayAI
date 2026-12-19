@@ -1,0 +1,7 @@
+inherit: vae_gpu12gb.yaml
+data:
+  size: [512, 288]
+train:
+  batch_size: 2
+  grad_accum: 2
+  steps: 100000

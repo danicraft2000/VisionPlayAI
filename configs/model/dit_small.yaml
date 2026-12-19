@@ -1,0 +1,4 @@
+# DiT pequeno (~45 M de parâmetros): cabe numa GPU de 8 GB com checkpoint de gradiente.
+model:
+  text: {dim: 256, depth: 4, heads: 4, max_len: 77, vocab_size: 8192}
+  dit: {dim: 384, depth: 12, heads: 6, patch: [1, 2, 2], num_genres: 8, num_channels: 64, grad_checkpoint: true}

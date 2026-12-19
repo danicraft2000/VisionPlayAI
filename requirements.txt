@@ -1,0 +1,13 @@
+# VisionEngine 0.5.0 — dependências (o FFmpeg é instalado à parte: ffmpeg.org)
+# PyTorch com CUDA (NVIDIA): pip install torch --index-url https://download.pytorch.org/whl/cu124
+torch>=2.3
+numpy>=1.24
+PyYAML>=6.0
+# kernels Triton (Linux ou WSL2; no Windows puro o motor usa os kernels em PyTorch)
+triton>=3.0; sys_platform == "linux"
+# compila a extensão C++/CUDA mais rápido
+ninja>=1.11
+# fusos horários no Windows
+tzdata; sys_platform == "win32"
+# testes
+pytest>=8

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisionPlay</title>
+<meta name="claude:search" content="VisionPlay Beta v0.5.0, Início da História: streaming com canais de TV 24 horas gerados por IA. Assista telejornais, esportes, documentários e entretenimento ao vivo, com chat, Gostei, Salvar, Seguir e notificações. No VisionStudio crie seu canal, programas, comerciais e chamadas; a IA gera cada episódio 2 horas antes de ir ao ar. Planos Free, Plus, Pro e Studio com créditos, janela de uso e regras antifraude.">
+<meta name="description" content="VisionPlay Beta: canais de TV 24 horas feitos por inteligência artificial. VisionStudio para criar o seu canal.">
+<meta name="theme-color" content="#04151a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M2 20C8 9 14 5 20 5s12 4 18 15c-6 11-12 15-18 15S8 31 2 20z' fill='%23ffd23f'/%3E%3Cpath d='M16 13v14l11.5-7z' fill='%2304151a'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<button class="skip" type="button" data-act="skip">Pular para o conteúdo</button>
+<header class="top" id="top">
+  <div class="top-in">
+    <a class="logo" href="#inicio" aria-label="Início"><span data-logo></span><span id="logo-name">VisionPlay</span><span class="beta">Beta</span></a>
+    <form class="search" id="search-form" role="search">
+      <label class="sr" for="q">Buscar no VisionPlay</label>
+      <input id="q" type="search" placeholder="Buscar canais, programas e matérias" autocomplete="off" maxlength="60">
+      <button class="ib" type="submit" aria-label="Buscar"><span data-ico="search"></span></button>
+      <button class="ib s-close" id="s-close" type="button" aria-label="Fechar busca"><span data-ico="x"></span></button>
+    </form>
+    <div class="acts">
+      <button class="ib s-open" id="s-open" type="button" aria-label="Abrir busca"><span data-ico="search"></span></button>
+      <button class="ib" id="bell" type="button" aria-label="Notificações" aria-expanded="false" aria-controls="np"><span data-ico="bell"></span><span class="badge" id="bell-n" hidden></span></button>
+      <a class="btn studio-btn" id="studio-btn" href="#studio"><span class="sb-i"><span data-ico="cam"></span></span><span class="lbl-t">VisionStudio</span></a>
+      <a class="chip acc planchip" id="planchip" href="#studio-planos">Free</a>
+      <span class="claude-ui"><claude-share></claude-share><claude-comment></claude-comment><claude-people></claude-people></span>
+    </div>
+  </div>
+  <nav class="subnav" aria-label="Seções do VisionPlay">
+    <a href="#inicio" data-nav="inicio">Início</a>
+    <a href="#ao-vivo" data-nav="ao-vivo">Ao vivo</a>
+    <a href="#categoria-telejornal" data-nav="categoria-telejornal">Telejornais</a>
+    <a href="#categoria-esportes" data-nav="categoria-esportes">Esportes</a>
+    <a href="#categoria-documentario" data-nav="categoria-documentario">Documentários</a>
+    <a href="#categoria-entretenimento" data-nav="categoria-entretenimento">Entretenimento</a>
+    <a href="#seguindo" data-nav="seguindo">Seguindo</a>
+    <a href="#salvos" data-nav="salvos">Salvos</a>
+    <a href="#sobre" data-nav="sobre">Sobre o Beta</a>
+  </nav>
+</header>
+<div class="np" id="np" role="region" aria-label="Notificações" hidden>
+  <div class="np-h"><b>Notificações</b><button class="btn" type="button" data-act="read-all">Marcar todas como lidas</button></div>
+  <ul id="np-list"></ul>
+</div>
+<main id="view" tabindex="-1"><div class="wrap"><p class="page-h">Carregando o VisionPlay…</p></div></main>
+<footer class="foot"><div class="wrap">
+  <span>VisionPlay Beta não oficial · v0.5.0 Início da História · projeto independente, sem vínculo com outras plataformas</span>
+  <span><a href="#sobre">Sobre o Beta</a> · <a href="https://github.com/danicraft2000/VisionPlayAI" target="_blank" rel="noopener">Código no GitHub</a></span>
+</div></footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dlg" aria-labelledby="dlg-t">
+  <form method="dialog">
+    <h2 id="dlg-t"></h2>
+    <p id="dlg-b"></p>
+    <div class="row-acts"><button class="btn" value="no">Cancelar</button><button class="btn pri" id="dlg-ok" value="yes">Confirmar</button></div>
+  </form>
+</dialog>
+<script src="js/core.js"></script>
+<script src="js/brain.js"></script>
+<script src="js/tv.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

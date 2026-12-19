@@ -1,0 +1,8 @@
+inherit: [dit_gpu8gb.yaml, ../model/dit_base.yaml]
+vae_dir: runs/vae_gpu24gb
+data:
+  size: [848, 480]
+train:
+  batch_size: 1
+  grad_accum: 8
+  steps: 300000

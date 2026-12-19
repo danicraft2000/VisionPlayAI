@@ -1,0 +1,4 @@
+# DiT minúsculo: só para testar na CPU.
+model:
+  text: {dim: 64, depth: 2, heads: 2, max_len: 48, vocab_size: 1024}
+  dit: {dim: 96, depth: 2, heads: 2, patch: [1, 2, 2], num_genres: 8, num_channels: 8, grad_checkpoint: false}

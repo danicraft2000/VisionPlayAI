@@ -1,0 +1,238 @@
+"""VAE 3D causal para vídeo, escrito do zero.
+
+Comprime 8x na altura e na largura e 4x no tempo. "Causal" quer dizer que
+cada quadro só enxerga quadros anteriores: o primeiro quadro é codificado
+sozinho e o vídeo precisa ter 1 + 4k quadros (17, 33, 49...). Isso permite
+codificar e decodificar vídeos longos em pedaços, emendando sem costura.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+def _groups(ch: int) -> int:
+    for g in (32, 16, 8, 4, 2, 1):
+        if ch % g == 0:
+            return g
+    return 1
+
+
+class FrameNorm(nn.GroupNorm):
+    """GroupNorm calculado quadro a quadro: não mistura quadros futuros (mantém a causalidade)."""
+
+    def __init__(self, ch: int):
+        super().__init__(_groups(ch), ch)
+
+    def forward(self, x):
+        b, c, t, h, w = x.shape
+        y = super().forward(x.transpose(1, 2).reshape(b * t, c, h, w))
+        return y.reshape(b, t, c, h, w).transpose(1, 2)
+
+
+class CausalConv3d(nn.Module):
+    """Conv3d que só olha para trás no tempo (repete o 1º quadro como passado).
+
+    No modo stream guarda os últimos quadros de entrada e continua de onde
+    parou no pedaço seguinte: decodificar em pedaços dá o mesmo resultado que
+    decodificar tudo de uma vez.
+    """
+
+    def __init__(self, cin: int, cout: int, k=(3, 3, 3), stride=(1, 1, 1)):
+        super().__init__()
+        kt, kh, kw = k
+        self.pad_t = kt - 1
+        self.pad_hw = (kw // 2, kw // 2, kh // 2, kh // 2)
+        self.conv = nn.Conv3d(cin, cout, k, stride=stride)
+        self.stream, self.cache = False, None
+
+    def forward(self, x):
+        x = F.pad(x, self.pad_hw)
+        if self.pad_t:
+            if self.stream and self.cache is not None:
+                x = torch.cat([self.cache, x], dim=2)
+            else:
+                x = torch.cat([x[:, :, :1].expand(-1, -1, self.pad_t, -1, -1), x], dim=2)
+            if self.stream:
+                self.cache = x[:, :, -self.pad_t:].detach()
+        return self.conv(x)
+
+
+class ResBlock3d(nn.Module):
+    def __init__(self, cin: int, cout: int):
+        super().__init__()
+        self.n1, self.c1 = FrameNorm(cin), CausalConv3d(cin, cout)
+        self.n2, self.c2 = FrameNorm(cout), CausalConv3d(cout, cout)
+        self.skip = nn.Conv3d(cin, cout, 1) if cin != cout else nn.Identity()
+
+    def forward(self, x):
+        h = self.c1(F.silu(self.n1(x)))
+        h = self.c2(F.silu(self.n2(h)))
+        return self.skip(x) + h
+
+
+class Down(nn.Module):
+    """Reduz 2x no espaço e, se time=True, 2x no tempo (T -> (T-1)/2 + 1)."""
+
+    def __init__(self, ch: int, time: bool):
+        super().__init__()
+        self.conv = CausalConv3d(ch, ch, k=(3, 3, 3), stride=(2 if time else 1, 2, 2))
+
+    def forward(self, x):
+        return self.conv(x)
+
+
+class Up(nn.Module):
+    """Aumenta 2x no espaço e, se time=True, 2x no tempo (T -> 2T - 1)."""
+
+    def __init__(self, ch: int, time: bool):
+        super().__init__()
+        self.time = time
+        self.conv = CausalConv3d(ch, ch)
+        self.stream, self.started = False, False
+
+    def forward(self, x):
+        if self.time:
+            x = x.repeat_interleave(2, dim=2)
+            if not (self.stream and self.started):
+                x = x[:, :, 1:]  # só o primeiro quadro do vídeo não se repete
+            self.started = self.stream
+        b, c, t, h, w = x.shape
+        x = F.interpolate(x.transpose(1, 2).reshape(b * t, c, h, w), scale_factor=2, mode="nearest")
+        x = x.reshape(b, t, c, h * 2, w * 2).transpose(1, 2)
+        return self.conv(x)
+
+
+class Encoder(nn.Module):
+    def __init__(self, in_ch, base, mults, blocks, z_ch, time_down):
+        super().__init__()
+        self.conv_in = CausalConv3d(in_ch, base)
+        layers, ch = [], base
+        for i, m in enumerate(mults):
+            out = base * m
+            for _ in range(blocks):
+                layers.append(ResBlock3d(ch, out))
+                ch = out
+            if i < len(mults) - 1:
+                layers.append(Down(ch, time=time_down[i]))
+        self.body = nn.Sequential(*layers)
+        self.mid = nn.Sequential(ResBlock3d(ch, ch), ResBlock3d(ch, ch))
+        self.norm = FrameNorm(ch)
+        self.conv_out = CausalConv3d(ch, 2 * z_ch)
+
+    def forward(self, x):
+        return self.conv_out(F.silu(self.norm(self.mid(self.body(self.conv_in(x))))))
+
+
+class Decoder(nn.Module):
+    def __init__(self, out_ch, base, mults, blocks, z_ch, time_down):
+        super().__init__()
+        ch = base * mults[-1]
+        self.conv_in = CausalConv3d(z_ch, ch)
+        self.mid = nn.Sequential(ResBlock3d(ch, ch), ResBlock3d(ch, ch))
+        layers = []
+        for i, m in reversed(list(enumerate(mults))):
+            out = base * m
+            for _ in range(blocks + 1):
+                layers.append(ResBlock3d(ch, out))
+                ch = out
+            if i > 0:
+                layers.append(Up(ch, time=time_down[i - 1]))
+        self.body = nn.Sequential(*layers)
+        self.norm = FrameNorm(ch)
+        self.conv_out = CausalConv3d(ch, out_ch)
+
+    def forward(self, z):
+        return self.conv_out(F.silu(self.norm(self.body(self.mid(self.conv_in(z))))))
+
+
+class VideoVAE(nn.Module):
+    def __init__(self, in_ch: int = 3, base: int = 64, mults=(1, 2, 4, 4), blocks: int = 2, z_ch: int = 16,
+                 time_down=(True, True, False), scale: float = 1.0, shift: float = 0.0):
+        super().__init__()
+        assert len(time_down) == len(mults) - 1
+        self.z_ch = z_ch
+        self.space_factor = 2 ** (len(mults) - 1)
+        self.time_factor = 2 ** sum(bool(t) for t in time_down)
+        self.encoder = Encoder(in_ch, base, mults, blocks, z_ch, time_down)
+        self.decoder = Decoder(in_ch, base, mults, blocks, z_ch, time_down)
+        # normalização dos latentes para o DiT (calculada depois do treino do VAE)
+        self.register_buffer("latent_scale", torch.tensor(float(scale)))
+        self.register_buffer("latent_shift", torch.tensor(float(shift)))
+
+    def valid_frames(self, t: int) -> bool:
+        return (t - 1) % self.time_factor == 0
+
+    def latent_frames(self, t: int) -> int:
+        return (t - 1) // self.time_factor + 1
+
+    def encode(self, x, sample: bool = True):
+        """x [B,3,T,H,W] em [-1,1] -> (z, média, logvar)."""
+        if not self.valid_frames(x.shape[2]):
+            raise ValueError(f"o vídeo precisa ter 1 + {self.time_factor}k quadros (recebeu {x.shape[2]})")
+        if x.shape[-1] % self.space_factor or x.shape[-2] % self.space_factor:
+            raise ValueError(f"altura e largura precisam ser múltiplos de {self.space_factor}")
+        mean, logvar = self.encoder(x).chunk(2, dim=1)
+        logvar = logvar.clamp(-30.0, 20.0)
+        z = mean + torch.randn_like(mean) * torch.exp(0.5 * logvar) if sample else mean
+        return z, mean, logvar
+
+    def decode(self, z):
+        return self.decoder(z)
+
+    def forward(self, x, sample: bool = True):
+        z, mean, logvar = self.encode(x, sample)
+        return self.decode(z), mean, logvar
+
+    # latentes normalizados que o DiT usa
+    def to_latent(self, x):
+        _, mean, _ = self.encode(x, sample=False)
+        return (mean - self.latent_shift) * self.latent_scale
+
+    def from_latent(self, z):
+        return self.decode(z / self.latent_scale + self.latent_shift)
+
+    @contextmanager
+    def streaming(self):
+        """Liga a decodificação em fluxo: cada chamada de from_latent continua a anterior.
+
+        Os quadros saem iguais aos de decodificar tudo de uma vez, com muito
+        menos memória de vídeo. É assim que saem episódios de vários minutos.
+        """
+        mods = [m for m in self.decoder.modules() if isinstance(m, (CausalConv3d, Up))]
+
+        def reset(on: bool):
+            for m in mods:
+                m.stream = on
+                if isinstance(m, CausalConv3d):
+                    m.cache = None
+                else:
+                    m.started = False
+
+        reset(True)
+        try:
+            yield self.from_latent
+        finally:
+            reset(False)
+
+    @torch.no_grad()
+    def decode_chunked(self, z, chunk: int = 4):
+        """Decodifica um latente longo em pedaços de `chunk` quadros, com memória causal."""
+        with self.streaming() as dec:
+            return torch.cat([dec(z[:, :, i:i + chunk]) for i in range(0, z.shape[2], chunk)], dim=2)
+
+    @torch.no_grad()
+    def iter_decode(self, z, chunk: int = 4):
+        """Igual a decode_chunked, mas entrega os quadros pedaço por pedaço (para gravar direto no FFmpeg)."""
+        with self.streaming() as dec:
+            for i in range(0, z.shape[2], chunk):
+                yield dec(z[:, :, i:i + chunk])
+
+
+def vae_loss(recon, x, mean, logvar, kl_weight: float = 1e-6):
+    rec = (recon - x).abs().mean()
+    kl = 0.5 * (mean.pow(2) + logvar.exp() - 1.0 - logvar).mean()
+    return rec + kl_weight * kl, {"rec": rec.detach(), "kl": kl.detach()}

@@ -1,0 +1,4 @@
+# DiT médio (~110 M): GPUs de 12 a 16 GB.
+model:
+  text: {dim: 384, depth: 6, heads: 6, max_len: 77, vocab_size: 8192}
+  dit: {dim: 576, depth: 16, heads: 9, patch: [1, 2, 2], num_genres: 8, num_channels: 64, grad_checkpoint: true}

@@ -1,0 +1,32 @@
+# Teste completo na CPU em poucos minutos: dados sintéticos, modelos minúsculos.
+inherit: [../model/vae_tiny.yaml, ../model/dit_tiny.yaml]
+device: auto
+seed: 0
+vae_dir: runs/smoke/vae
+data:
+  source: synthetic
+  size: [112, 64]            # 16:9 aproximado, múltiplo de 16
+  frames: 9
+  fps: 8
+  synthetic_n: 96
+  workers: 0
+train:
+  steps: 30
+  batch_size: 2
+  grad_accum: 1
+  lr: 3.0e-4
+  lr_disc: 3.0e-4
+  warmup: 5
+  precision: auto
+  grad_clip: 1.0
+  kl_weight: 1.0e-6
+  gan_weight: 0.1
+  disc_start: 15
+  calib_batches: 4
+  ema_decay: 0.99
+  cond_dropout: 0.1
+  context_prob: 0.3
+  log_every: 10
+  save_every: 1000
+  sample_every: 0
+  lora: {enabled: true, rank: 4, alpha: 4, lr: 1.0e-3, steps: 10}

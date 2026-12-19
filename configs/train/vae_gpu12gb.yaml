@@ -1,0 +1,7 @@
+inherit: vae_gpu8gb.yaml
+model:
+  vae: {base: 64, z_ch: 16}
+  disc: {base: 64}
+train:
+  batch_size: 2
+  grad_accum: 2
