@@ -182,6 +182,31 @@ Detalhes da receita:
 - **bf16 na CPU:** processadores com bf16 nativo (Intel com AMX, AMD Zen 4) treinam cerca de 2 vezes mais rápido. O motor detecta sozinho.
 - **Wikimedia:** ela pede um contato no User-Agent e recusa quem não tem (erro 429). Na sua máquina, defina `VISIONENGINE_CONTACT` com seu e-mail ou site antes de baixar. O contato só entra se você definir.
 
+### Primeiro treino na nuvem (sem GPU)
+
+O primeiro treino de verdade rodou numa máquina na nuvem só com CPU: 4 núcleos Intel Xeon com bf16 (AMX), 15 GB de memória e nenhuma GPU. A base foi a do `dataset cinema`: 67 vídeos, 4261 cenas, 8,3 horas.
+
+| Etapa | Modelo | Passos | Tempo | Resultado |
+|---|---|---|---|---|
+| VAE | `vae_small`, 192x80 | 6000 (lote 2) | 1h50 | erro médio por pixel (L1) de 0,069 nos últimos 500 passos, com a cor certa. O primeiro VAE, sem as correções de cor, parou em 0,164 |
+| Latentes | — | 9698 clipes (2 por cena) | 1h | 186 MB, cada clipe passa uma vez pelo VAE |
+| DiT | `dit_small` (38,5 M) + texto (3,7 M), 17 quadros | 8000 (lote 8) | 2h05 | loss de 0,667 nos primeiros 1000 passos e 0,273 nos últimos 1000 |
+
+O que esse primeiro modelo já faz e o que ainda não faz:
+- **Segue a legenda na luz, na cor e na composição:** "o Sol visto por um telescópio espacial" sai como uma bola vermelha e laranja no fundo preto, "a Terra vista da estação espacial" sai azul com nuvens, "preto e branco" sai cinza e "pôr do sol" sai com céu laranja sobre o horizonte.
+- **A cena se mantém por 4 segundos:** cada janela continua a anterior (2 quadros latentes de contexto), sem trocar de cena no meio.
+- **Ainda não forma objetos nítidos:** as texturas saem manchadas e não dá para reconhecer personagens. Isso pede muito mais passos e resolução maior, que é o trabalho da GPU.
+- **Guia (CFG) 2,5:** com 4,5, um modelo novo assim deixa as cenas escuras totalmente pretas. Use `--cfg 2.5` no `generate` até o modelo amadurecer. A receita já grava as amostras do treino com 2,5 (`train.sample_cfg`).
+- **Sem discriminador na CPU:** com lote 2, o discriminador do VAE quase não aprendeu. Ligado no passo 4500, ele aumentou o erro em 20% e puxou a cor para o roxo, sem ganhar nitidez. Por isso a receita da CPU usa `gan_weight: 0`. A da GPU de 8 GB ainda liga o discriminador no passo 15000. Se ali o erro subir ou a cor mudar, desligue com `--set train.gan_weight=0`.
+- **Nada pesado junto com o treino:** na CPU, outro programa disputando os núcleos deixa o treino várias vezes mais lento.
+
+```bash
+# Gerar com o modelo da CPU (troque pela pasta do seu treino)
+python -m visionengine generate --model runs/cinema_dit_cpu --cfg 2.5 --genre documentario \
+  --prompt "cinematográfico, cena escura, tons quentes, cores vivas, câmera parada; o Sol visto por um telescópio espacial" \
+  --out sol.mp4
+```
+
 ## Planos e créditos (Beta)
 
 1 crédito = 10 segundos de vídeo em 480p. O 720p custa o dobro. Os pagamentos estão desligados no Beta.
