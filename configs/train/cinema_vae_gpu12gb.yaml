@@ -1,0 +1,8 @@
+# Receita cinema numa GPU de 12 a 16 GB: VAE completo (16 canais) em 576x240 (2,4:1).
+# Modelo maior que o da CPU: treina do zero (--init só vale para o mesmo modelo).
+inherit: [cinema_vae_gpu8gb.yaml, ../model/vae_base.yaml]
+data:
+  size: [576, 240]
+  patch: [288, 240]
+train:
+  steps: 60000

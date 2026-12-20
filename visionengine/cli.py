@@ -172,7 +172,7 @@ def cmd_train_vae(a):
     from .train.train_vae import train_vae
     cfg = _config(a)
     out = a.out or _default_out(a.config)
-    train_vae(cfg, out, resume=a.resume, max_steps=a.steps)
+    train_vae(cfg, out, resume=a.resume, max_steps=a.steps, stop_at=a.stop_at, init_from=a.init)
 
 
 def cmd_train_dit(a):
@@ -190,7 +190,8 @@ def cmd_train_dit(a):
                     base = default
     if out is None:
         out = os.path.join("runs", f"canal-{pkg.slug}") if (pkg is not None and base) else default
-    train_dit(cfg, out, vae_dir=a.vae, resume=a.resume, max_steps=a.steps, channel_pkg=pkg, base_dir=base)
+    train_dit(cfg, out, vae_dir=a.vae, resume=a.resume, max_steps=a.steps, channel_pkg=pkg, base_dir=base,
+              stop_at=a.stop_at, init_from=a.init)
 
 
 def _res_size(res: str | None):
@@ -212,9 +213,10 @@ def cmd_generate(a):
         g = a.genre[i] if a.genre and i < len(a.genre) else (a.genre[-1] if a.genre else None)
         shots.append({"prompt": prompt, "genre": g, "seconds": a.seconds})
     res = pipe.generate_shots(shots, out=out, steps=a.steps, cfg=a.cfg, seed=a.seed, channel=a.channel,
-                              method=a.method, context=a.context, out_size=_res_size(a.res), hls=a.hls)
-    _p(f"Pronto: {res['mp4']} · {res['seconds']} s · {res['frames']} quadros · {res['size'][0]}x{res['size'][1]} · "
-       f"semente {res['seed']} · {res['time_s']} s")
+                              method=a.method, context=a.context, out_size=_res_size(a.res), hls=a.hls,
+                              fps_out=a.fps_out)
+    _p(f"Pronto: {res['mp4']} · {res['seconds']} s · {res['frames']} quadros a {res['fps']:g} qps "
+       f"(gravado a {res['fps_out']:g}) · {res['size'][0]}x{res['size'][1]} · semente {res['seed']} · {res['time_s']} s")
     if res["hls"]:
         _p(f"HLS: {res['hls']}")
 
@@ -317,6 +319,20 @@ def cmd_manifest(a):
         _p("Nenhum vídeo encontrado na pasta (aceita .mp4, .mov, .mkv, .webm, .avi, .m4v).")
 
 
+def cmd_dataset(a):
+    from .data import fontes
+    srcs = tuple(x.strip() for x in a.sources.split(",") if x.strip())
+    recs = fontes.build_cinema(a.out, srcs, a.max_gb, nasa=a.nasa, prelinger=a.prelinger, wikimedia=a.wikimedia,
+                               say=_p)
+    _p("Por fonte: " + ", ".join(f"{k} {v}" for k, v in sorted(fontes.by_kind(recs).items())))
+    _p(f"Créditos em {os.path.join(a.out, 'CREDITOS.md')}.")
+    if a.no_prep or not recs:
+        return
+    from .data import prep
+    man = prep.prepare(a.out, say=_p, workers=a.workers)
+    _p(f"Manifesto pronto: {man} (use em data.manifest com data.source=manifest).")
+
+
 def cmd_example(a):
     from .channel import package
     with open(a.out, "w", encoding="utf-8") as f:
@@ -384,6 +400,10 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--out", help="pasta do treino (padrão: runs/<nome da config>)")
         sp.add_argument("--resume", action="store_true", help="continua de onde parou")
         sp.add_argument("--steps", type=int, help="troca o número de passos")
+        sp.add_argument("--stop-at", type=int, metavar="N",
+                        help="para no passo N e salva (treino em etapas; continue com --resume)")
+        sp.add_argument("--init", metavar="PASTA",
+                        help="começa dos pesos de outro treino (ex.: o da CPU, em resolução menor)")
         sp.add_argument("--set", action="append", metavar="CHAVE=VALOR", help="ajuste da config, ex.: train.lr=1e-4")
         if name == "train-dit":
             sp.add_argument("--vae", help="pasta do VAE treinado (padrão: vae_dir da config)")
@@ -401,7 +421,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--context", type=int, default=2, help="quadros latentes de contexto entre janelas")
     sp.add_argument("--seed", type=int, default=0)
     sp.add_argument("--channel", help="endereço do canal (estilo aprendido no LoRA)")
-    sp.add_argument("--res", default="480p", help="480p, 720p, LxA ou 'modelo' (tamanho do treino)")
+    sp.add_argument("--res", default="480p", help="480p, 720p, LxA ou 'modelo' (tamanho do treino); "
+                                                   "formato diferente do modelo ganha tarjas pretas")
+    sp.add_argument("--fps-out", type=float, help="quadros por segundo gravados (ex.: 24; o FFmpeg cria os do meio). "
+                                                  "Padrão: o do modelo")
     sp.add_argument("--out", help="arquivo .mp4")
     sp.add_argument("--hls", action="store_true", help="também empacota em HLS")
     sp.add_argument("--device", default="auto")
@@ -432,6 +455,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", default="dados/manifest.json")
     sp.add_argument("--append", action="store_true", help="junta ao manifesto que já existe (uma pasta por gênero)")
 
+    sp = add("dataset", cmd_dataset, "baixa e prepara vídeos com licença livre para treinar (receita cinema)")
+    sp.add_argument("nome", choices=["cinema"], help="base de vídeos")
+    sp.add_argument("--out", default="dados/cinema")
+    sp.add_argument("--max-gb", type=float, default=6.0, help="espaço máximo da base")
+    sp.add_argument("--sources", default="blender,nasa,prelinger,wikimedia", help="fontes separadas por vírgula")
+    sp.add_argument("--nasa", type=int, default=3, help="vídeos por busca na NASA")
+    sp.add_argument("--prelinger", type=int, default=20, help="filmes do acervo Prelinger")
+    sp.add_argument("--wikimedia", type=int, default=4, help="vídeos por categoria da Wikimedia")
+    sp.add_argument("--workers", type=int, default=2, help="vídeos analisados ao mesmo tempo")
+    sp.add_argument("--no-prep", action="store_true", help="só baixa, sem preparar as cenas")
     sp = add("example-channel", cmd_example, "salva um pacote de canal de exemplo")
     sp.add_argument("--out", default="canal-exemplo.json")
 

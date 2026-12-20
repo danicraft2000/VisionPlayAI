@@ -6,6 +6,9 @@
 - Parte dos exemplos traz quadros de contexto limpos: é assim que a IA aprende a
   continuar um vídeo, pedaço por pedaço, até virar um episódio inteiro.
 - Com --channel e --base: ajuste fino LoRA só do estilo do canal (arquivo pequeno).
+- data.cache_latents: N guarda N clipes por cena já codificados pelo VAE (bem mais
+  rápido na CPU); stop_at para no meio e o --resume continua; init_from começa dos
+  pesos de outro treino (o DiT usa RoPE, então serve em outra resolução).
 
 A pasta de saída é a "pasta do modelo" que o gerador e o worker usam:
   config.json, tokenizer.json, vae.safetensors, text_encoder.safetensors,
@@ -86,7 +89,8 @@ def _load_vae(vae_dir: str, device):
 
 def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bool = False,
               max_steps: Optional[int] = None, quiet: bool = False, channel_pkg=None,
-              base_dir: Optional[str] = None) -> str:
+              base_dir: Optional[str] = None, stop_at: Optional[int] = None,
+              init_from: Optional[str] = None) -> str:
     C.seed_everything(int(cfg.get("seed", 0)))
     device = C.pick_device(cfg.get("device", "auto"))
     tcfg, dcfg, mcfg = cfg["train"], dict(cfg["data"]), cfg["model"]
@@ -122,6 +126,11 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
             dcfg["genres"] = formats
     use_lora = channel_pkg is not None and base_dir is not None and tcfg.get("lora", {}).get("enabled", True)
 
+    state_path = os.path.join(out_dir, "trainer_state.pt")
+    resuming = resume and os.path.exists(state_path)
+    if init_from and base_dir:
+        raise ValueError("use --init (começar de outro treino) ou --base (LoRA de canal), não os dois")
+
     # tokenizer
     tok_path = os.path.join(out_dir, "tokenizer.json")
     if base_dir:
@@ -129,6 +138,9 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
         tok.save(tok_path)
     elif resume and os.path.exists(tok_path):
         tok = BPETokenizer.load(tok_path)
+    elif init_from:
+        tok = BPETokenizer.load(os.path.join(init_from, "tokenizer.json"))
+        tok.save(tok_path)
     elif mcfg["text"].get("tokenizer"):
         tok = BPETokenizer.load(mcfg["text"]["tokenizer"])
         tok.save(tok_path)
@@ -146,6 +158,14 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
     if base_dir:
         C.load_weights(text_enc, os.path.join(base_dir, "text_encoder.safetensors"), device=device)
         C.load_weights(dit, os.path.join(base_dir, "dit.safetensors"), device=device)
+    elif init_from and not resuming:
+        try:
+            C.load_weights(text_enc, os.path.join(init_from, "text_encoder.safetensors"), device=device)
+            C.load_weights(dit, os.path.join(init_from, "dit.safetensors"), device=device)  # média EMA
+        except RuntimeError as e:
+            raise ValueError(f"os pesos de --init {init_from} são de outro tamanho de modelo "
+                             f"(use a mesma config de modelo): {str(e).splitlines()[0]}") from None
+        say(f"Começando dos pesos de {init_from} (passo 0 de um plano novo).")
     lcfg = tcfg.get("lora", {})
     if use_lora:
         inject_lora(dit, tuple(lcfg.get("targets", DEFAULT_TARGETS)), int(lcfg.get("rank", 16)),
@@ -164,8 +184,7 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
 
     total = int(max_steps or (lcfg.get("steps") if use_lora and lcfg.get("steps") else tcfg.get("steps", 1000)))
     step = 0
-    state_path = os.path.join(out_dir, "trainer_state.pt")
-    if resume and os.path.exists(state_path):
+    if resuming:
         if use_lora:
             dit.load_state_dict(C.safetensors_io.load_file(os.path.join(out_dir, "lora_train.safetensors"), device=str(device)), strict=False)
             for n, v in C.safetensors_io.load_file(os.path.join(out_dir, "lora.safetensors")).items():
@@ -178,10 +197,21 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
                 if n in ema.shadow:
                     ema.shadow[n].copy_(v)
         step = C.load_trainer_state(state_path, [opt], [scaler])["step"]
+        ema.steps = step  # a média continua de onde estava (sem reaquecer)
         say(f"Continuando o treino do DiT do passo {step}.")
 
-    data = C.build_dataset(dcfg, channel_ids=channels, num_channels=int(dcfg.get("synthetic_channels", 0)))
-    loader = C.build_loader(data, int(tcfg.get("batch_size", 1)), int(dcfg.get("workers", 0)), seed=int(cfg.get("seed", 0)))
+    if dcfg.get("cache_latents") and dcfg.get("source") == "manifest":
+        from ..data.dataset import LatentDataset
+        from .latent_cache import build_latent_cache
+        cache = build_latent_cache(vae, os.path.join(vae_dir, "vae.safetensors"), dcfg,
+                                   os.path.join(out_dir, "latentes.safetensors"), device, dtype,
+                                   channel_ids=channels, say=say, quiet=quiet)
+        data = LatentDataset(cache)
+        workers = 0  # os latentes já estão na memória
+    else:
+        data = C.build_dataset(dcfg, channel_ids=channels, num_channels=int(dcfg.get("synthetic_channels", 0)))
+        workers = int(dcfg.get("workers", 0))
+    loader = C.build_loader(data, int(tcfg.get("batch_size", 1)), workers, seed=int(cfg.get("seed", 0)) + step)
     batches = C.infinite(loader)
     style = channel_style(channel_pkg) if channel_pkg is not None else ""
     p_uncond = float(tcfg.get("cond_dropout", 0.1))
@@ -199,7 +229,7 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
         size = list(dcfg.get("size", (64, 64)))
         conf = {"format": "visionengine.model/1", "version": __version__, "vae": vae_cfg, "text": mcfg["text"],
                 "dit": mcfg["dit"], "data": {"size": size, "frames": int(dcfg.get("frames", 17)),
-                                            "fps": float(dcfg.get("fps", 12))},
+                                            "fps": float(dcfg.get("fps", 12)), "fps_out": dcfg.get("fps_out")},
                 "latent": {"scale": float(vae.latent_scale), "shift": float(vae.latent_shift)},
                 "channels": channels, "genres": GENRES, "train_step": step, "base": None, "lora": None}
         if use_lora:
@@ -237,8 +267,10 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
         text_enc.eval()
         try:
             pipe = VisionPipeline(vae, text_enc, dit, tok, run_config(), device, dtype)
-            g = (channel_pkg and dcfg.get("genres", [None])[0]) or GENRES[(step // max(1, sample_every)) % len(GENRES)]
-            pipe.generate(f"{g}: amostra do treino", genre=g, seconds=None, steps=20, seed=0, channel=ch_id or None,
+            g = (channel_pkg and dcfg.get("genres", [None])[0]) or tcfg.get("sample_genre") \
+                or GENRES[(step // max(1, sample_every)) % len(GENRES)]
+            prompt = tcfg.get("sample_prompt") or f"{g}: amostra do treino"
+            pipe.generate(prompt, genre=g, seconds=None, steps=20, seed=0, channel=ch_id or None,
                           out=os.path.join(out_dir, "samples", f"dit_{step:07d}.mp4"), quiet=True)
         finally:
             dit.load_state_dict(backup)
@@ -251,15 +283,18 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
     dit.train()
     text_enc.train(not use_lora)
     sample_warned = False
-    while step < total:
+    limit = min(total, int(stop_at)) if stop_at else total
+    while step < limit:
         C.set_lr(opt, C.cosine_lr(step, lr, int(tcfg.get("warmup", 100)), total))
         loss_sum = 0.0
         for _ in range(accum):
             batch = next(batches)
-            x = batch["video"].to(device, non_blocking=True)
-            b = x.shape[0]
-            with torch.no_grad(), C.autocast(device, dtype):
-                z = vae.to_latent(x).float()
+            if "latent" in batch:
+                z = batch["latent"].to(device, non_blocking=True).float()
+            else:
+                with torch.no_grad(), C.autocast(device, dtype):
+                    z = vae.to_latent(batch["video"].to(device, non_blocking=True)).float()
+            b = z.shape[0]
             caps = list(batch["caption"])
             genre = batch["genre"].to(device)
             chan = batch["channel"].to(device)
@@ -304,6 +339,15 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
                     warnings.warn(f"não consegui gerar a amostra: {e}")
                     sample_warned = True
     save()
+    if step < total:
+        if sample_every:
+            try:
+                sample()
+            except Exception:  # noqa: BLE001
+                pass
+        say(f"Parei no passo {step} de {total} ({int(100 * step / total)}% pronto). "
+            f"Para continuar: o mesmo comando com --resume.")
+        return out_dir
     say(f"DiT pronto em {out_dir}.")
     return out_dir
 

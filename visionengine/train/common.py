@@ -40,10 +40,29 @@ def pick_device(name: str = "auto") -> torch.device:
     return torch.device(name)
 
 
+def cpu_has_bf16() -> bool:
+    """CPU com bf16 nativo (Intel AMX / AVX-512 BF16, AMD Zen 4): o autocast em bf16 fica ~2x mais rápido."""
+    check = getattr(torch.cpu, "_is_amx_tile_supported", None)
+    try:
+        if check is not None and check():
+            return True
+        with open("/proc/cpuinfo", encoding="utf-8") as f:
+            flags = f.read()
+        return " amx_bf16" in flags or " avx512_bf16" in flags
+    except (OSError, RuntimeError):
+        return False
+
+
 def amp_dtype(name: str, device: torch.device) -> Optional[torch.dtype]:
-    """bf16 nas RTX 30/40 (Ampere ou mais nova), fp16 nas RTX 20 e GTX 16, nada na CPU."""
+    """bf16 nas RTX 30/40 (Ampere ou mais nova), fp16 nas RTX 20 e GTX 16; na CPU, bf16 só se ela tiver bf16 nativo."""
     name = (name or "auto").lower()
-    if device.type != "cuda" or name in ("no", "none", "off", "fp32", "false"):
+    if name in ("no", "none", "off", "fp32", "false"):
+        return None
+    if device.type == "cpu":
+        if name == "auto":
+            return torch.bfloat16 if cpu_has_bf16() else None
+        return torch.bfloat16 if name == "bf16" else None
+    if device.type != "cuda":
         return None
     if name == "auto":
         return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
@@ -243,7 +262,8 @@ def build_dataset(dcfg: dict, channel_ids: Optional[dict] = None, num_channels: 
             raise FileNotFoundError(f"manifesto de clipes não encontrado: {man!r} "
                                     "(crie com: python -m visionengine manifest PASTA --license own --genre telejornal)")
         return VideoClipDataset(man, frames=frames, size=size, fps=float(dcfg.get("fps", 12)),
-                                seed=int(dcfg.get("seed", 0)), channel_ids=channel_ids)
+                                seed=int(dcfg.get("seed", 0)), channel_ids=channel_ids,
+                                patch=dcfg.get("patch"), flip=bool(dcfg.get("flip", False)))
     raise ValueError(f"data.source desconhecido: {src} (use synthetic ou manifest)")
 
 

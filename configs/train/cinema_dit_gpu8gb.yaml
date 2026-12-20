@@ -1,0 +1,32 @@
+# Receita cinema numa GPU de 8 GB: DiT pequeno em 384x160 (2,4:1). Mesmo modelo da CPU:
+# comece de lá com --init runs/cinema_dit_cpu (o DiT usa RoPE: serve em outra resolução).
+inherit: ../model/dit_small.yaml
+device: auto
+seed: 0
+vae_dir: runs/cinema_vae_gpu8gb
+data:
+  source: manifest
+  manifest: dados/cinema/manifest.json
+  size: [384, 160]
+  frames: 17
+  fps: 12
+  fps_out: 24                # o FFmpeg cria os quadros do meio: 24 qps como no cinema
+  workers: 4
+train:
+  steps: 150000
+  batch_size: 2
+  grad_accum: 4
+  lr: 2.0e-4
+  weight_decay: 0.01
+  warmup: 1000
+  precision: auto
+  grad_clip: 1.0
+  ema_decay: 0.9995
+  cond_dropout: 0.1
+  context_prob: 0.3
+  log_every: 50
+  save_every: 2000
+  sample_every: 5000
+  sample_genre: entretenimento
+  sample_prompt: "cinematográfico, luz equilibrada, tons quentes, câmera panorâmica para a direita, formato widescreen de cinema; animação 3D, fantasia"
+  lora: {enabled: true, rank: 16, alpha: 16, lr: 1.0e-4, steps: 3000}

@@ -38,8 +38,8 @@ def pipe():
 class FakeWriter:
     last = None
 
-    def __init__(self, path, size, fps, out_size=None, quiet=True):
-        self.frames, self.size, self.out_size = [], size, out_size
+    def __init__(self, path, size, fps, out_size=None, quiet=True, fps_out=None):
+        self.frames, self.size, self.out_size, self.fps_out = [], size, out_size, fps_out
         FakeWriter.last = self
 
     def write(self, frame):

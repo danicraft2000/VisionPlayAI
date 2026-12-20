@@ -1,0 +1,9 @@
+# Receita cinema numa GPU de 24 GB: DiT base em 768x320 (2,4:1), sobre o VAE de 24 GB.
+inherit: [cinema_dit_gpu8gb.yaml, ../model/dit_base.yaml]
+vae_dir: runs/cinema_vae_gpu24gb
+data:
+  size: [768, 320]
+train:
+  batch_size: 1
+  grad_accum: 8
+  steps: 300000

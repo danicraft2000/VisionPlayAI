@@ -160,15 +160,28 @@ class SyntheticBroadcastDataset(Dataset):
 
 # ---------- clipes reais ----------
 class VideoClipDataset(Dataset):
-    """Lê clipes listados num manifesto JSON. Itens sem licença aceita ficam de fora."""
+    """Lê clipes listados num manifesto JSON. Itens sem licença aceita ficam de fora.
+
+    Um item pode ser o vídeo inteiro ou uma cena (start/end em segundos), com um
+    recorte opcional (crop: tira as tarjas pretas). Cada leitura sorteia o trecho
+    dentro da cena e a posição do corte de preenchimento (vídeos 4:3 em quadro de
+    cinema). patch sorteia um pedaço menor do quadro (treino do VAE, que é
+    convolucional) e flip espelha metade dos clipes. Com fixed=True o mesmo índice
+    sempre dá o mesmo clipe (para guardar latentes) e repeats lê cada item várias
+    vezes, de trechos diferentes. O campo weight do item multiplica as vezes
+    (2 = em dobro; 0,5 = metade das cenas daquela fonte entra).
+    """
 
     def __init__(self, manifest_path: str, frames: int = 17, size=(256, 144), fps: float = 12.0, seed: int = 0,
-                 channel_ids: Optional[dict] = None):
+                 channel_ids: Optional[dict] = None, patch=None, flip: bool = False, repeats: int = 1,
+                 fixed: bool = False):
         with open(manifest_path, encoding="utf-8") as f:
             man = json.load(f)
         if man.get("schema") != "visionengine.dataset/1":
             raise ValueError("manifesto precisa de schema visionengine.dataset/1")
-        root = man.get("root") or os.path.dirname(os.path.abspath(manifest_path))
+        root = man.get("root") or ""
+        if not root or not os.path.isdir(root):  # base copiada para outra máquina: caminhos relativos ao manifesto
+            root = os.path.dirname(os.path.abspath(manifest_path))
         self.items, refused = [], 0
         for it in man.get("items", []):
             ok, why = licenses.check(it.get("license", ""))
@@ -182,29 +195,77 @@ class VideoClipDataset(Dataset):
             warnings.warn(f"{refused} item(ns) recusado(s) por licença")
         self.frames, self.size, self.fps, self.seed = frames, tuple(size), fps, seed
         self.channel_ids = channel_ids or {}
+        self.patch = tuple(patch) if patch else None
+        if self.patch and (self.patch[0] > self.size[0] or self.patch[1] > self.size[1]):
+            raise ValueError(f"data.patch {list(self.patch)} é maior que data.size {list(self.size)}")
+        self.flip, self.repeats, self.fixed = bool(flip), max(1, int(repeats)), bool(fixed)
+        self.index = []
+        for j, it in enumerate(self.items):  # arredondamento sorteado, mas sempre o mesmo para a mesma base
+            n = float(it.get("weight", 1.0)) * self.repeats
+            self.index += [j] * (int(n) + (random.Random(seed * 7_919 + j).random() < n - int(n)))
+        if self.items and not self.index:
+            raise ValueError("todos os itens do manifesto têm peso zero")
         self._dur = {}
 
     def __len__(self):
-        return len(self.items)
+        return len(self.index)
+
+    def clip_span(self, i: int):
+        """(item, início em segundos, rng) do clipe i."""
+        from ..media import probe
+        it = self.items[self.index[i]]
+        extra = 0 if self.fixed else random.randrange(1 << 30)
+        rng = random.Random(self.seed * 1_000_003 + i * 7919 + extra)
+        t0, t1 = float(it.get("start") or 0.0), it.get("end")
+        if t1 is None:
+            if it["path"] not in self._dur:
+                self._dur[it["path"]] = probe(it["path"])["duration"]
+            t1 = self._dur[it["path"]]
+        need = self.frames / self.fps
+        return it, rng.uniform(t0, max(t0, float(t1) - need)), rng
 
     def __getitem__(self, i):
-        from ..media import probe, read_frames
-        it = self.items[i]
-        if it["path"] not in self._dur:
-            self._dur[it["path"]] = probe(it["path"])["duration"]
-        need = self.frames / self.fps
-        start = random.Random(self.seed + i * 7919 + random.randrange(1 << 20)).uniform(0, max(0.0, self._dur[it["path"]] - need))
-        frames = read_frames(it["path"], self.size, fps=self.fps, start=start, max_frames=self.frames)
+        from ..media import read_frames
+        it, start, rng = self.clip_span(i)
+        frames = read_frames(it["path"], self.size, fps=self.fps, start=start, max_frames=self.frames,
+                             crop=it.get("crop"), anchor=(0.5, rng.uniform(0.15, 0.85)))
         if len(frames) == 0:
-            raise RuntimeError(f"não consegui ler quadros de {it['path']}")
+            raise RuntimeError(f"não consegui ler quadros de {it['path']} em {start:.1f} s")
         if len(frames) < self.frames:  # clipe curto: repete o último quadro
             frames = np.concatenate([frames, np.repeat(frames[-1:], self.frames - len(frames), 0)])
-        video = torch.from_numpy(frames.copy()).permute(3, 0, 1, 2).float() / 127.5 - 1.0
+        if self.patch:
+            pw, ph = self.patch
+            x, y = rng.randint(0, self.size[0] - pw), rng.randint(0, self.size[1] - ph)
+            frames = frames[:, y:y + ph, x:x + pw]
+        if self.flip and rng.random() < 0.5:
+            frames = frames[:, :, ::-1]
+        video = torch.from_numpy(frames.copy()).permute(3, 0, 1, 2).float() / 127.5 - 1.0  # copy: contíguo e gravável
         return {"video": video, "caption": it.get("caption", ""), "genre": genre_id(it.get("genre", "")),
                 "channel": self.channel_ids.get(it.get("channel", ""), 0)}
 
 
+class LatentDataset(Dataset):
+    """Latentes já guardados (data.cache_latents): o DiT treina sem passar pelo VAE a cada passo."""
+
+    def __init__(self, path: str):
+        from .. import safetensors_io
+        self.z = safetensors_io.load_file(path)["latents"]
+        with open(os.path.splitext(path)[0] + ".json", encoding="utf-8") as f:
+            meta = json.load(f)
+        self.captions, self.genres, self.channels = meta["captions"], meta["genres"], meta["channels"]
+        if len(self.captions) != self.z.shape[0]:
+            raise ValueError(f"cache de latentes incompleto: {path}")
+
+    def __len__(self):
+        return self.z.shape[0]
+
+    def __getitem__(self, i):
+        return {"latent": self.z[i].float(), "caption": self.captions[i], "genre": self.genres[i],
+                "channel": self.channels[i]}
+
+
 def collate(batch):
-    return {"video": torch.stack([b["video"] for b in batch]), "caption": [b["caption"] for b in batch],
+    key = "latent" if "latent" in batch[0] else "video"
+    return {key: torch.stack([b[key] for b in batch]), "caption": [b["caption"] for b in batch],
             "genre": torch.tensor([b["genre"] for b in batch], dtype=torch.long),
             "channel": torch.tensor([b["channel"] for b in batch], dtype=torch.long)}

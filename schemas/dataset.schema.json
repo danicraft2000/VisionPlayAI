@@ -38,7 +38,7 @@
         },
         "caption": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 600
         },
         "genre": {
           "enum": [
@@ -73,7 +73,48 @@
         },
         "source": {
           "type": "string",
+          "maxLength": 400
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0,
+          "description": "início da cena em segundos (opcional)"
+        },
+        "end": {
+          "type": "number",
+          "minimum": 0,
+          "description": "fim da cena em segundos (opcional)"
+        },
+        "crop": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ],
+          "description": "recorte [largura, altura, x, y] em pixels do vídeo, sem as tarjas pretas"
+        },
+        "author": {
+          "type": "string",
           "maxLength": 200
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "peso no sorteio dos clipes (padrão 1; 2 = em dobro, 0,5 = metade das cenas)"
         }
       }
     }

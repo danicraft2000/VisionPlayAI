@@ -7,6 +7,11 @@ Saída na pasta do treino:
   trainer_state.pt    otimizadores e passo, para continuar com --resume
   log.jsonl           perdas ao longo do treino
   samples/            vídeos original | reconstrução
+
+stop_at para no meio (salva tudo e o --resume continua do mesmo ponto, com o mesmo
+plano de taxa de aprendizado) e init_from começa dos pesos de outro treino: o VAE é
+convolucional, então pesos treinados em baixa resolução (CPU) servem de partida
+para a resolução maior (GPU).
 """
 from __future__ import annotations
 
@@ -56,7 +61,7 @@ def _sample_video(vae, batch, device, path: str, fps: float) -> None:
 
 
 def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional[int] = None,
-              quiet: bool = False) -> str:
+              quiet: bool = False, stop_at: Optional[int] = None, init_from: Optional[str] = None) -> str:
     C.seed_everything(int(cfg.get("seed", 0)))
     device = C.pick_device(cfg.get("device", "auto"))
     tcfg, dcfg = cfg["train"], cfg["data"]
@@ -70,7 +75,6 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
         raise ValueError(f"data.frames precisa ser 1 + {vae.time_factor}k (ex.: 17, 33)")
 
     data = C.build_dataset(dcfg)
-    loader = C.build_loader(data, int(tcfg.get("batch_size", 1)), int(dcfg.get("workers", 0)), seed=int(cfg.get("seed", 0)))
     opt = torch.optim.AdamW(vae.parameters(), lr=float(tcfg.get("lr", 1e-4)), betas=(0.9, 0.99), weight_decay=0.0)
     opt_d = torch.optim.AdamW(disc.parameters(), lr=float(tcfg.get("lr_disc", tcfg.get("lr", 1e-4))), betas=(0.5, 0.9))
     scaler, scaler_d = C.make_scaler(device, dtype), C.make_scaler(device, dtype)
@@ -84,6 +88,18 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
         step = C.load_trainer_state(state_path, [opt, opt_d], [scaler, scaler_d])["step"]
         if not quiet:
             print(f"Continuando o treino do VAE do passo {step}.")
+    elif init_from:
+        C.load_weights(vae, os.path.join(init_from, "vae.safetensors"), device=device)
+        dpath = os.path.join(init_from, "disc.safetensors")
+        if os.path.exists(dpath):
+            try:
+                C.load_weights(disc, dpath, device=device)
+            except RuntimeError:
+                warnings.warn("o discriminador de --init tem outro tamanho: ele começa do zero")
+        if not quiet:
+            print(f"Começando dos pesos de {init_from} (passo 0 de um plano novo).")
+    seed = int(cfg.get("seed", 0)) + step  # cada retomada sorteia outros clipes
+    loader = C.build_loader(data, int(tcfg.get("batch_size", 1)), int(dcfg.get("workers", 0)), seed=seed)
     C.write_json(os.path.join(out_dir, "config.json"), {"format": "visionengine.vae-run/1", "config": cfg})
     if not quiet:
         print(f"VAE: {count_params(vae) / 1e6:.1f} M parâmetros · discriminador {count_params(disc) / 1e6:.1f} M · "
@@ -107,7 +123,8 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
         C.save_trainer_state(state_path, step, [opt, opt_d], [scaler, scaler_d])
 
     sample_warned = False
-    while step < total:
+    limit = min(total, int(stop_at)) if stop_at else total
+    while step < limit:
         C.set_lr(opt, C.cosine_lr(step, float(tcfg.get("lr", 1e-4)), int(tcfg.get("warmup", 100)), total))
         use_gan = step >= disc_start and gan_w > 0
         logs = {}
@@ -153,6 +170,17 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
                     sample_warned = True
         if step % save_every == 0 and step < total:
             save()
+    if step < total:  # parada no meio (stop_at): salva para o --resume
+        save()
+        if sample_every:
+            try:
+                _sample_video(vae, batch, device, os.path.join(out_dir, "samples", f"recon_{step:07d}.mp4"), fps)
+            except Exception:  # noqa: BLE001
+                pass
+        if not quiet:
+            print(f"Parei no passo {step} de {total} ({int(100 * step / total)}% pronto). "
+                  f"Para continuar: o mesmo comando com --resume.")
+        return out_dir
     shift, scale = calibrate_latents(vae, C.build_loader(data, int(tcfg.get("batch_size", 1)), 0, seed=1), device,
                                      int(tcfg.get("calib_batches", 16)), dtype)
     save(final=True)

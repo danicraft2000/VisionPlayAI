@@ -1,0 +1,9 @@
+# Receita cinema numa GPU de 12 a 16 GB: DiT médio em 576x240 (2,4:1), sobre o VAE de 12 GB.
+inherit: [cinema_dit_gpu8gb.yaml, ../model/dit_medium.yaml]
+vae_dir: runs/cinema_vae_gpu12gb
+data:
+  size: [576, 240]
+train:
+  batch_size: 1
+  grad_accum: 8
+  steps: 200000

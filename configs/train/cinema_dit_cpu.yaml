@@ -1,0 +1,37 @@
+# Receita cinema na CPU: DiT pequeno sobre os latentes do VAE da CPU (192x80, 2,4:1).
+# data.cache_latents: 2 guarda 2 trechos de cada cena já codificados pelo VAE: na CPU
+# o VAE custaria mais que o próprio passo do DiT.
+# Na GPU de 8 GB, continue com: --config configs/train/cinema_dit_gpu8gb.yaml --init runs/cinema_dit_cpu
+inherit: ../model/dit_small.yaml
+device: auto
+seed: 0
+vae_dir: runs/cinema_vae_cpu
+model:
+  dit: {grad_checkpoint: false}   # na CPU sobra memória: sem recomputar, cada passo é mais rápido
+data:
+  source: manifest
+  manifest: dados/cinema/manifest.json
+  size: [192, 80]
+  frames: 17
+  fps: 12
+  fps_out: 24                # o FFmpeg cria os quadros do meio: 24 qps como no cinema
+  cache_latents: 2
+  workers: 2
+train:
+  steps: 8000
+  batch_size: 8
+  grad_accum: 1
+  lr: 3.0e-4
+  weight_decay: 0.01
+  warmup: 300
+  precision: auto
+  grad_clip: 1.0
+  ema_decay: 0.999
+  cond_dropout: 0.1          # 10% sem legenda: é o que permite a guia (CFG)
+  context_prob: 0.3          # 30% com quadros de contexto: ensina a continuar vídeos longos
+  log_every: 25
+  save_every: 500
+  sample_every: 1000
+  sample_genre: entretenimento
+  sample_prompt: "cinematográfico, luz equilibrada, tons quentes, câmera panorâmica para a direita, formato widescreen de cinema; animação 3D, fantasia"
+  lora: {enabled: true, rank: 16, alpha: 16, lr: 1.0e-4, steps: 2000}

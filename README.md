@@ -135,6 +135,52 @@ python -m visionengine worker canal-meucanal.json --model runs/canal-meucanal
 - **Saídas do worker:** `out/<canal>/<episódio>/` guarda `video.mp4`, `index.m3u8` (HLS), a miniatura e `episode.json`. A grade do dia fica em `grade-AAAAMMDD.json`.
 - **Se a geração falhar** (memória da GPU, FFmpeg…), os créditos voltam e o worker tenta de novo, até 3 vezes.
 
+## Receita cinema: treino com filmes de licença livre
+
+Uma base pronta para a IA aprender imagem de cinema, sem depender dos seus vídeos. O comando `dataset cinema` baixa:
+
+| Fonte | O que é | Licença |
+|---|---|---|
+| Blender Studio | Big Buck Bunny, Elephants Dream, Sintel, Tears of Steel, Cosmos Laundromat | CC BY |
+| NASA | Terra vista do espaço, Marte, lançamentos, o Sol | domínio público |
+| Acervo Prelinger (Internet Archive) | filmes antigos das décadas de 1930 a 1950 | domínio público |
+| Wikimedia Commons | imagens aéreas, paisagens, mar, cachoeiras | CC BY, CC BY-SA, CC0 |
+
+A licença de cada vídeo é conferida na própria fonte (NC, ND e GFDL ficam de fora). Autor, licença e link ficam em `dados/cinema/CREDITOS.md`.
+
+```bash
+# 1. Baixar e preparar a base (~2,5 GB): cortes de cena, tarjas pretas e legendas
+python -m visionengine dataset cinema
+
+# 2. Sem GPU (só CPU): primeiro treino, em etapas de ~25 minutos
+python -m visionengine train-vae --config configs/train/cinema_vae_cpu.yaml --stop-at 1500
+python -m visionengine train-vae --config configs/train/cinema_vae_cpu.yaml --resume      # repita até 100%
+python -m visionengine train-dit --config configs/train/cinema_dit_cpu.yaml --stop-at 1000
+python -m visionengine train-dit --config configs/train/cinema_dit_cpu.yaml --resume      # repita até 100%
+
+# 3. Na GPU de 8 GB: continua dos pesos da CPU, em resolução maior (384x160)
+python -m visionengine train-vae --config configs/train/cinema_vae_gpu8gb.yaml --init runs/cinema_vae_cpu
+python -m visionengine train-dit --config configs/train/cinema_dit_gpu8gb.yaml --init runs/cinema_dit_cpu
+
+# 4. Gerar: em 480p o quadro 2,4:1 ganha tarjas pretas, e o FFmpeg grava a 24 qps
+python -m visionengine generate --model runs/cinema_dit_gpu8gb --genre entretenimento \
+  --prompt "cinematográfico, cena clara, tons quentes, câmera panorâmica para a direita; animação 3D, fantasia"
+```
+
+O que a preparação faz em cada vídeo, com FFmpeg e numpy:
+- **Tarjas pretas:** acha as faixas (cinema dentro de 16:9, ou 4:3 dentro de 16:9) e recorta. A IA aprende a imagem, não as faixas.
+- **Cortes de cena:** um clipe de treino nunca mistura duas cenas. Telas pretas e quadros lisos ficam de fora. Cenas longas viram pedaços de até 10 segundos.
+- **Legendas em português**, medidas na imagem: luz (cena escura, meia-luz, cena clara), contraste, cor (preto e branco, tons quentes, tons frios, cores vivas) e câmera (parada, panorâmica, subindo, descendo). No fim entram o tipo de filme e o título. Exemplo: *"cinematográfico, cena escura, câmera parada, formato widescreen de cinema; animação 3D, fantasia; Cosmos Laundromat"*.
+- **Peso por fonte:** a Blender e a Wikimedia são as mais "de cinema" e entram 3 vezes no sorteio. Os filmes antigos do Prelinger entram com 60% das cenas.
+
+Detalhes da receita:
+- **Quadro de cinema 2,4:1:** 192x80 na CPU, 384x160 na GPU de 8 GB, 576x240 na de 12 GB e 768x320 na de 24 GB. Vídeos 4:3 são cortados em altura, cada vez numa posição.
+- **Em etapas:** `--stop-at N` salva no passo N. O mesmo comando com `--resume` continua com o mesmo plano de taxa de aprendizado.
+- **`--init PASTA`:** começa dos pesos de outro treino. O VAE é convolucional e o DiT usa RoPE, então pesos treinados em 192x80 servem de partida para 384x160. Só vale para o mesmo tamanho de modelo: a CPU e a GPU de 8 GB usam `vae_small` e `dit_small`. As de 12 e 24 GB usam modelos maiores e treinam do zero.
+- **Latentes guardados:** na CPU, o DiT treina com os clipes já codificados pelo VAE (`data.cache_latents`). Cada clipe passa uma vez pelo VAE, em vez de uma vez por passo.
+- **bf16 na CPU:** processadores com bf16 nativo (Intel com AMX, AMD Zen 4) treinam cerca de 2 vezes mais rápido. O motor detecta sozinho.
+- **Wikimedia:** ela pede um contato no User-Agent e recusa quem não tem (erro 429). Na sua máquina, defina `VISIONENGINE_CONTACT` com seu e-mail ou site antes de baixar. O contato só entra se você definir.
+
 ## Planos e créditos (Beta)
 
 1 crédito = 10 segundos de vídeo em 480p. O 720p custa o dobro. Os pagamentos estão desligados no Beta.
@@ -197,6 +243,7 @@ Eles também cobrem:
 - os kernels contra a matemática de referência;
 - o VAE causal e a decodificação em fluxo exata;
 - o worker (créditos, reprise, nova tentativa e devolução);
+- a receita cinema (licenças das fontes, tarjas, cortes de cena, legendas, treino em etapas e `--init`);
 - as regras de página do site.
 
 ## Próximas versões

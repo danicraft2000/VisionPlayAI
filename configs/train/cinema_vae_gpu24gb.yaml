@@ -1,0 +1,7 @@
+# Receita cinema numa GPU de 24 GB: VAE completo em 768x320 (2,4:1).
+inherit: [cinema_vae_gpu8gb.yaml, ../model/vae_base.yaml]
+data:
+  size: [768, 320]
+  patch: [384, 320]
+train:
+  steps: 80000

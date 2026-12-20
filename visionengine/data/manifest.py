@@ -30,8 +30,9 @@ def build_manifest(folder: str, license: str, genre: str, caption: str = "", cha
 def merge_manifests(old: dict, new: dict) -> tuple:
     """Junta um manifesto novo a um existente (ex.: uma pasta por gênero num manifesto só).
 
-    Itens de outra pasta raiz ganham caminho absoluto; o mesmo arquivo listado de
-    novo é atualizado (legenda, gênero, licença). Devolve (manifesto, quantos novos).
+    Itens de outra pasta raiz ganham caminho absoluto; o mesmo arquivo (ou a mesma
+    cena: arquivo + início + fim) listado de novo é atualizado (legenda, gênero,
+    licença). Devolve (manifesto, quantos novos).
     """
     if old.get("schema") != "visionengine.dataset/1":
         raise ValueError("o arquivo existente não é um manifesto visionengine.dataset/1")
@@ -41,11 +42,15 @@ def merge_manifests(old: dict, new: dict) -> tuple:
         return os.path.normpath(path if os.path.isabs(path) else os.path.join(root, path))
 
     same_root = os.path.normpath(old_root) == os.path.normpath(new["root"])
-    by_path = {absolute(it["path"], old_root): it for it in old.get("items", [])}
+
+    def key_of(it: dict, root: str) -> tuple:
+        return absolute(it["path"], root), it.get("start"), it.get("end")
+
+    by_path = {key_of(it, old_root): it for it in old.get("items", [])}
     added = 0
     for it in new["items"]:
-        key = absolute(it["path"], new["root"])
-        item = dict(it) if same_root else dict(it, path=key.replace(os.sep, "/"))
+        key = key_of(it, new["root"])
+        item = dict(it) if same_root else dict(it, path=key[0].replace(os.sep, "/"))
         if key not in by_path:
             added += 1
         by_path[key] = item

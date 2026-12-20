@@ -34,6 +34,7 @@ class VisionPipeline:
         self.dtype = dtype
         self.size = tuple(config["data"]["size"])          # (largura, altura) do treino
         self.fps = float(config["data"].get("fps", 12))
+        self.fps_out = config["data"].get("fps_out")          # ex.: 24 na receita cinema (FFmpeg interpola)
         self.clip_frames = int(config["data"].get("frames", 17))
         self.window = vae.latent_frames(self.clip_frames)   # quadros latentes por janela
         self.max_len = int(config["text"].get("max_len", 77))
@@ -116,11 +117,14 @@ class VisionPipeline:
                        method: str = "heun", shift: float = 1.0, context: int = 2,
                        size: Optional[tuple] = None, out_size: Optional[tuple] = None, hls: bool = False,
                        hls_dir: Optional[str] = None, thumb: bool = True, quiet: bool = False,
-                       progress_cb: Optional[Callable[[int, int], None]] = None, label: str = "Gerando vídeo") -> dict:
+                       progress_cb: Optional[Callable[[int, int], None]] = None, label: str = "Gerando vídeo",
+                       fps_out: Optional[float] = None) -> dict:
         """Gera vários planos em sequência num só vídeo. Cada plano: {prompt, genre, seconds}.
 
         size: tamanho em que o DiT gera (padrão: o do treino; múltiplo de 16).
-        out_size: tamanho gravado (o FFmpeg amplia, ex.: (854, 480) para 480p).
+        out_size: tamanho gravado (o FFmpeg amplia, ex.: (854, 480) para 480p; num formato
+        diferente do modelo, como cinema 2,4:1 numa tela 16:9, entram tarjas pretas).
+        fps_out: taxa gravada (padrão: data.fps_out do modelo); o FFmpeg cria os quadros do meio.
         """
         t0 = time.monotonic()
         fps = float(fps or self.fps)
@@ -145,7 +149,8 @@ class VisionPipeline:
         uncond = self._cond("", 0, 0)
         writer = None
         if out:
-            writer = VideoWriter(out, (w, h), fps, out_size=out_size, quiet=True)
+            writer = VideoWriter(out, (w, h), fps, out_size=out_size, quiet=True,
+                                 fps_out=fps_out if fps_out is not None else self.fps_out)
         thumb_frame = None
         written = 0
         try:
@@ -202,8 +207,10 @@ class VisionPipeline:
             if writer:
                 writer.proc.kill()
         prog.close()
+        fps_file = float(fps_out if fps_out is not None else (self.fps_out or fps))
         result = {"mp4": out, "hls": None, "thumb": None, "frames": written, "seconds": round(written / fps, 3),
-                  "fps": fps, "size": list(out_size or (w, h)), "model_size": [w, h], "seed": seed,
+                  "fps": fps, "fps_out": max(fps, fps_file), "size": list(out_size or (w, h)), "model_size": [w, h],
+                  "seed": seed,
                   "shots": len(plan), "channel": ch, "steps": steps, "cfg": cfg, "method": method,
                   "time_s": round(time.monotonic() - t0, 2)}
         if out and thumb and thumb_frame is not None:

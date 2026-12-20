@@ -9,7 +9,7 @@ import json
 import os
 import shutil
 import subprocess
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Sequence
 
 import numpy as np
 
@@ -46,12 +46,22 @@ def probe(path: str) -> dict:
 
 
 def read_frames(path: str, size: tuple[int, int], fps: Optional[float] = None, start: float = 0.0,
-                max_frames: Optional[int] = None) -> np.ndarray:
-    """Lê quadros RGB uint8 [T, H, W, 3] já redimensionados (corta para preencher, sem distorcer)."""
+                max_frames: Optional[int] = None, crop: Optional[Sequence[int]] = None,
+                anchor: tuple[float, float] = (0.5, 0.5)) -> np.ndarray:
+    """Lê quadros RGB uint8 [T, H, W, 3] já redimensionados (corta para preencher, sem distorcer).
+
+    crop = (largura, altura, x, y) recorta o vídeo antes (ex.: tira as tarjas pretas);
+    anchor diz onde fica o corte de preenchimento (0,5 = centro; 0 = esquerda/topo).
+    """
     w, h = size
-    vf = [f"scale={w}:{h}:force_original_aspect_ratio=increase", f"crop={w}:{h}"]
+    ax, ay = (min(1.0, max(0.0, float(v))) for v in anchor)
+    vf = [f"scale={w}:{h}:force_original_aspect_ratio=increase",
+          f"crop={w}:{h}:(in_w-{w})*{ax:.3f}:(in_h-{h})*{ay:.3f}"]
     if fps:
         vf.insert(0, f"fps={fps}")
+    if crop:
+        cw, ch, cx, cy = (int(v) for v in crop)
+        vf.insert(0, f"crop={cw}:{ch}:{cx}:{cy}")
     cmd = [ffmpeg_bin(), "-v", "error", "-ss", f"{start:.3f}", "-i", path, "-vf", ",".join(vf)]
     if max_frames:
         cmd += ["-frames:v", str(max_frames)]
@@ -61,13 +71,41 @@ def read_frames(path: str, size: tuple[int, int], fps: Optional[float] = None, s
     return np.frombuffer(raw[: n * w * h * 3], dtype=np.uint8).reshape(n, h, w, 3)
 
 
+def fit_size(src: Sequence[int], dst: Sequence[int]) -> tuple[int, int]:
+    """Maior tamanho (par) com o formato de src que cabe em dst."""
+    k = min(dst[0] / src[0], dst[1] / src[1])
+    return max(2, int(round(src[0] * k / 2)) * 2), max(2, int(round(src[1] * k / 2)) * 2)
+
+
+def resize_filters(src: Sequence[int], dst: Optional[Sequence[int]] = None, fps_in: Optional[float] = None,
+                   fps_out: Optional[float] = None) -> list[str]:
+    """Filtros do FFmpeg para gravar quadros de tamanho src em dst, sem nunca distorcer.
+
+    Mesmo formato: só amplia. Formato diferente (ex.: cinema 2,4:1 numa tela 16:9):
+    amplia até caber e completa com tarjas pretas. fps_out maior que fps_in cria os
+    quadros do meio por compensação de movimento (ex.: 12 -> 24 qps, como no cinema).
+    """
+    vf = []
+    if fps_in and fps_out and fps_out > fps_in:
+        vf.append(f"minterpolate=fps={fps_out:g}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1")
+    if dst and tuple(dst) != tuple(src):
+        dw, dh = int(dst[0]), int(dst[1])
+        if abs((src[0] / src[1]) / (dw / dh) - 1) <= 0.02:
+            vf.append(f"scale={dw}:{dh}:flags=lanczos")
+        else:
+            fw, fh = fit_size(src, (dw, dh))
+            vf += [f"scale={fw}:{fh}:flags=lanczos", f"pad={dw}:{dh}:{(dw - fw) // 2}:{(dh - fh) // 2}:black"]
+    return vf
+
+
 class VideoWriter:
     """Grava quadros RGB uint8 [H, W, 3] num MP4 H.264 pelo stdin do FFmpeg."""
 
     def __init__(self, path: str, size: tuple[int, int], fps: float = 24.0, crf: int = 20, preset: str = "medium",
                  total_frames: Optional[int] = None, label: str = "Gravando vídeo", quiet: bool = False,
-                 out_size: Optional[tuple[int, int]] = None):
-        """size é o tamanho dos quadros que chegam; out_size (opcional) amplia na gravação (ex.: 854x480)."""
+                 out_size: Optional[tuple[int, int]] = None, fps_out: Optional[float] = None):
+        """size é o tamanho dos quadros que chegam; out_size (opcional) amplia na gravação (ex.: 854x480),
+        com tarjas pretas se o formato for outro; fps_out (opcional) interpola até essa taxa (ex.: 24)."""
         self.w, self.h = size
         ow, oh = out_size or size
         if ow % 2 or oh % 2:
@@ -75,7 +113,9 @@ class VideoWriter:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self.path = path
         self.out_size = (ow, oh)
-        vf = ["-vf", f"scale={ow}:{oh}:flags=lanczos"] if (ow, oh) != (self.w, self.h) else []
+        self.fps = fps_out if fps_out and fps_out > fps else fps
+        filters = resize_filters(size, (ow, oh), fps, fps_out)
+        vf = ["-vf", ",".join(filters)] if filters else []
         self.proc = subprocess.Popen(
             [ffmpeg_bin(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{self.w}x{self.h}",
              "-r", f"{fps}", "-i", "-", *vf, "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
@@ -148,9 +188,11 @@ def to_hls(mp4_path: str, out_dir: str, segment_seconds: int = 4, quiet: bool = 
 
 
 def write_image(frame: np.ndarray, path: str, size: Optional[tuple[int, int]] = None) -> str:
-    """Grava um quadro RGB uint8 [H, W, 3] como imagem (JPG ou PNG pela extensão), ampliando se pedir."""
+    """Grava um quadro RGB uint8 [H, W, 3] como imagem (JPG ou PNG pela extensão), ampliando se pedir
+    (com tarjas pretas se o formato for outro)."""
     h, w = frame.shape[:2]
-    vf = ["-vf", f"scale={size[0]}:{size[1]}:flags=lanczos"] if size and tuple(size) != (w, h) else []
+    filters = resize_filters((w, h), size)
+    vf = ["-vf", ",".join(filters)] if filters else []
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     subprocess.run([ffmpeg_bin(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                     "-i", "-", *vf, "-frames:v", "1", path], input=np.ascontiguousarray(frame).tobytes(),
