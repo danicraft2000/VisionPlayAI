@@ -28,33 +28,27 @@ def test_vae_shapes_and_frame_rule():
         vae.encode(torch.zeros(1, 3, 17, 30, 48))  # múltiplos de 8
 
 
-def test_vae_loss_in_luma_chroma_always_corrects_the_color():
-    """Erro de brilho grande + erro de cor pequeno: em RGB o gradiente do L1 tem o mesmo sinal nos 3 canais
-    (nada sobre a cor); medido em brilho e cor, a parte de cor do gradiente aparece."""
-    from visionengine.models.vae import luma_chroma_l1
-    x = torch.zeros(1, 3, 1, 8, 8)
-    shift = torch.tensor([0.55, 0.50, 0.45]).view(1, 3, 1, 1, 1)  # mais claro e um pouco mais quente
-
-    def color_part_of_grad(**kw):
-        rec = (x + shift).requires_grad_(True)
-        loss, _ = vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1), **kw)
-        loss.backward()
-        g = rec.grad
-        return float((g - g.mean(1, keepdim=True)).abs().sum())
-
-    assert color_part_of_grad(color_space="rgb") == 0.0
-    assert color_part_of_grad(color_space="luma_chroma") > 0.0
-    gray = torch.full((1, 3, 1, 4, 4), 0.3)
-    assert abs(float(luma_chroma_l1(gray)) - 0.3 / 3 ** 0.5) < 1e-6  # erro só de brilho: |Y| / (1 + 2)
-    rec = x + shift
-    _, parts = vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1), color_space="luma_chroma")
-    assert abs(float(parts["rec"]) - 0.5) < 1e-6  # 'rec' continua sendo o L1 em RGB
-    assert abs(float(parts["cor"]) - 0.05 * 2 / 3) < 1e-6
-    plain, _ = vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1))
-    low, _ = vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1), lowfreq_weight=1.0)
-    assert abs(float(low) - 2 * float(plain)) < 1e-6  # erro liso: a versão reduzida mede o mesmo erro
-    with pytest.raises(ValueError):
-        vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1), color_space="lab")
+def test_vae_shortcut_carries_block_colors():
+    """Com o atalho (como no DC-AE) a média de cada bloco vai direto ao latente e volta: zerando o caminho
+    principal, um vídeo de blocos lisos sai igual, alinhado no tempo e no espaço, inteiro ou em pedaços."""
+    torch.manual_seed(0)
+    vae = VideoVAE(base=16, mults=(1, 2, 2, 2), blocks=1, z_ch=4, shortcut=True).eval()
+    with torch.no_grad():
+        for conv in (vae.encoder.conv_out.conv, vae.decoder.conv_out.conv):
+            conv.weight.zero_()
+            conv.bias.zero_()
+    lat = torch.rand(1, 3, 5, 4, 6) * 2 - 1  # uma cor por bloco: 8x8 pixels e quadros 0 | 1-4 | 5-8 | ...
+    x = lat.repeat_interleave(4, 2)[:, :, 3:].repeat_interleave(8, 3).repeat_interleave(8, 4)
+    with torch.no_grad():
+        rec, mean, _ = vae(x, sample=False)
+        assert torch.allclose(rec, x, atol=1e-5)
+        assert torch.allclose(vae.decode_chunked(mean, chunk=2), rec, atol=1e-5)
+    from visionengine.models import build_vae
+    old = build_vae({"base": 16, "mults": [1, 2, 2, 2], "blocks": 1, "z_ch": 4})
+    assert not old.shortcut and old.encoder.short is None and old.decoder.short is None  # treinos antigos
+    shift = torch.tensor([0.1, 0.0, -0.1]).view(1, 3, 1, 1, 1)
+    _, parts = vae_loss(x + shift, x, torch.zeros(1, 1), torch.zeros(1, 1))
+    assert abs(float(parts["rec"]) - 0.2 / 3) < 1e-6 and abs(float(parts["cor"]) - 0.2 / 3) < 1e-6
 
 
 def test_vae_is_causal():

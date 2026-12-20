@@ -136,10 +136,64 @@ class Up(nn.Module):
         return self.conv(x)
 
 
+def block_mean(x, time_factor: int, space_factor: int):
+    """Média de cada bloco do vídeo, alinhada aos quadros do latente (causal).
+
+    O 1º quadro do latente é a média do 1º quadro do vídeo; cada quadro seguinte é a
+    média dos próximos time_factor quadros. No espaço, blocos de space_factor pixels.
+    """
+    first, rest = x[:, :, :1], x[:, :, 1:]
+    if rest.shape[2]:
+        b, c, t, h, w = rest.shape
+        x = torch.cat([first, rest.reshape(b, c, t // time_factor, time_factor, h, w).mean(3)], dim=2)
+    else:
+        x = first
+    return F.avg_pool3d(x, (1, space_factor, space_factor))
+
+
+class ShortcutUp(nn.Module):
+    """Amplia o atalho do decodificador: cada quadro do latente vira time_factor quadros
+    (o 1º do vídeo vira um só) e cada pixel vira um bloco. No modo stream continua o pedaço anterior."""
+
+    def __init__(self, time_factor: int, space_factor: int):
+        super().__init__()
+        self.tf, self.sf = time_factor, space_factor
+        self.stream, self.started = False, False
+
+    def forward(self, y):
+        y = y.repeat_interleave(self.tf, dim=2)
+        if not (self.stream and self.started):
+            y = y[:, :, self.tf - 1:]  # só o primeiro quadro do vídeo não se repete
+        self.started = self.stream
+        return y.repeat_interleave(self.sf, dim=3).repeat_interleave(self.sf, dim=4)
+
+
+def _init_shortcut(conv: nn.Conv3d, spread: bool) -> None:
+    """Começa o atalho como no DC-AE, sem nada a aprender: o codificador copia cada cor
+    em canais do latente (canal c recebe a cor c % 3) e o decodificador tira a média
+    deles. Ida e volta dão a cor original desde o passo 0; o treino ajusta a partir daí."""
+    with torch.no_grad():
+        conv.weight.zero_()
+        conv.bias.zero_()
+        w = conv.weight[:, :, 0, 0, 0]
+        if spread:  # codificador: [z_ch, 3]
+            for c in range(w.shape[0]):
+                w[c, c % w.shape[1]] = 1.0
+        else:  # decodificador: [3, z_ch]
+            for k in range(w.shape[0]):
+                idx = list(range(k, w.shape[1], w.shape[0]))
+                w[k, idx] = 1.0 / len(idx)
+
+
 class Encoder(nn.Module):
-    def __init__(self, in_ch, base, mults, blocks, z_ch, time_down, norm="channel"):
+    def __init__(self, in_ch, base, mults, blocks, z_ch, time_down, norm="channel", shortcut=False):
         super().__init__()
         self.conv_in = CausalConv3d(in_ch, base)
+        self.factors = (2 ** sum(bool(t) for t in time_down), 2 ** (len(mults) - 1))
+        # atalho (como no DC-AE): a média de cada bloco entra direto no latente
+        self.short = nn.Conv3d(in_ch, z_ch, 1) if shortcut else None
+        if self.short is not None:
+            _init_shortcut(self.short, spread=True)
         layers, ch = [], base
         for i, m in enumerate(mults):
             out = base * m
@@ -154,14 +208,23 @@ class Encoder(nn.Module):
         self.conv_out = CausalConv3d(ch, 2 * z_ch)
 
     def forward(self, x):
-        return self.conv_out(F.silu(self.norm(self.mid(self.body(self.conv_in(x))))))
+        h = self.conv_out(F.silu(self.norm(self.mid(self.body(self.conv_in(x))))))
+        if self.short is None:
+            return h
+        mean, logvar = h.chunk(2, dim=1)
+        return torch.cat([mean + self.short(block_mean(x, *self.factors)), logvar], dim=1)
 
 
 class Decoder(nn.Module):
-    def __init__(self, out_ch, base, mults, blocks, z_ch, time_down, norm="channel"):
+    def __init__(self, out_ch, base, mults, blocks, z_ch, time_down, norm="channel", shortcut=False):
         super().__init__()
         ch = base * mults[-1]
         self.conv_in = CausalConv3d(z_ch, ch)
+        # atalho: a cor que o latente pede para cada bloco vai direto para a saída
+        self.short = nn.Conv3d(z_ch, out_ch, 1) if shortcut else None
+        if self.short is not None:
+            _init_shortcut(self.short, spread=False)
+        self.short_up = ShortcutUp(2 ** sum(bool(t) for t in time_down), 2 ** (len(mults) - 1)) if shortcut else None
         self.mid = nn.Sequential(ResBlock3d(ch, ch, norm), ResBlock3d(ch, ch, norm))
         layers = []
         for i, m in reversed(list(enumerate(mults))):
@@ -176,20 +239,25 @@ class Decoder(nn.Module):
         self.conv_out = CausalConv3d(ch, out_ch)
 
     def forward(self, z):
-        return self.conv_out(F.silu(self.norm(self.body(self.mid(self.conv_in(z))))))
+        out = self.conv_out(F.silu(self.norm(self.body(self.mid(self.conv_in(z))))))
+        if self.short is None:
+            return out
+        return out + self.short_up(self.short(z))
 
 
 class VideoVAE(nn.Module):
     def __init__(self, in_ch: int = 3, base: int = 64, mults=(1, 2, 4, 4), blocks: int = 2, z_ch: int = 16,
-                 time_down=(True, True, False), scale: float = 1.0, shift: float = 0.0, norm: str = "channel"):
+                 time_down=(True, True, False), scale: float = 1.0, shift: float = 0.0, norm: str = "channel",
+                 shortcut: bool = False):
         super().__init__()
         assert len(time_down) == len(mults) - 1
         self.z_ch = z_ch
         self.norm_kind = norm
+        self.shortcut = bool(shortcut)
         self.space_factor = 2 ** (len(mults) - 1)
         self.time_factor = 2 ** sum(bool(t) for t in time_down)
-        self.encoder = Encoder(in_ch, base, mults, blocks, z_ch, time_down, norm)
-        self.decoder = Decoder(in_ch, base, mults, blocks, z_ch, time_down, norm)
+        self.encoder = Encoder(in_ch, base, mults, blocks, z_ch, time_down, norm, shortcut)
+        self.decoder = Decoder(in_ch, base, mults, blocks, z_ch, time_down, norm, shortcut)
         # normalização dos latentes para o DiT (calculada depois do treino do VAE)
         self.register_buffer("latent_scale", torch.tensor(float(scale)))
         self.register_buffer("latent_shift", torch.tensor(float(shift)))
@@ -233,7 +301,7 @@ class VideoVAE(nn.Module):
         Os quadros saem iguais aos de decodificar tudo de uma vez, com muito
         menos memória de vídeo. É assim que saem episódios de vários minutos.
         """
-        mods = [m for m in self.decoder.modules() if isinstance(m, (CausalConv3d, Up))]
+        mods = [m for m in self.decoder.modules() if isinstance(m, (CausalConv3d, Up, ShortcutUp))]
 
         def reset(on: bool):
             for m in mods:
@@ -263,47 +331,10 @@ class VideoVAE(nn.Module):
                 yield dec(z[:, :, i:i + chunk])
 
 
-# base ortonormal brilho/cor: o brilho (Y) e duas diferenças de cor
-_LUMA_CHROMA = torch.tensor([[3 ** -0.5, 3 ** -0.5, 3 ** -0.5],
-                             [2 ** -0.5, 0.0, -(2 ** -0.5)],
-                             [6 ** -0.5, -2 * 6 ** -0.5, 6 ** -0.5]])
-
-
-def luma_chroma_l1(err, chroma_weight: float = 1.0):
-    """L1 de um erro [B,3,...] medido em brilho e cor, e não em R, G e B.
-
-    Em RGB, num pixel em que o erro de brilho é maior que o de cor, os três canais
-    erram para o mesmo lado: o gradiente do L1 tem o mesmo sinal nos três e não diz
-    nada sobre a cor (numa reconstrução ainda borrada isso é a maioria dos pixels).
-    Aqui brilho e cor têm cada um o seu sinal, e a cor sempre recebe correção.
-    """
-    y = torch.einsum("ij,bj...->bi...", _LUMA_CHROMA.to(err.device, err.dtype), err).abs()
-    return (y[:, 0].mean() + 2 * chroma_weight * y[:, 1:].mean()) / (1 + 2 * chroma_weight)
-
-
-def vae_loss(recon, x, mean, logvar, kl_weight: float = 1e-6, color_space: str = "rgb",
-             chroma_weight: float = 1.0, lowfreq_weight: float = 0.0, lowfreq_pool: int = 8):
-    """Perda do VAE. 'rec' é sempre o L1 em RGB (para comparar treinos) e 'cor' o erro de cor.
-
-    color_space 'luma_chroma' mede o L1 em brilho e cor (ver luma_chroma_l1).
-    lowfreq_weight soma o mesmo L1 com o erro reduzido lowfreq_pool vezes: as
-    frequências baixas (a cor e a luz de cada região) recebem um sinal limpo, sem o
-    ruído dos detalhes finos que o VAE ainda não acerta.
-    """
+def vae_loss(recon, x, mean, logvar, kl_weight: float = 1e-6):
+    """Perda do VAE: L1 + KL. 'cor' (só para o log) é o erro de cor, sem o de brilho."""
     err = recon - x
     rec = err.abs().mean()
     kl = 0.5 * (mean.pow(2) + logvar.exp() - 1.0 - logvar).mean()
-    if color_space == "rgb":
-        main = rec
-        measure = lambda e: e.abs().mean()  # noqa: E731
-    elif color_space == "luma_chroma":
-        main = luma_chroma_l1(err, chroma_weight)
-        measure = lambda e: luma_chroma_l1(e, chroma_weight)  # noqa: E731
-    else:
-        raise ValueError(f"color_space desconhecido: {color_space} (use rgb ou luma_chroma)")
-    loss = main + kl_weight * kl
-    if lowfreq_weight > 0:
-        p = int(lowfreq_pool)
-        loss = loss + lowfreq_weight * measure(F.avg_pool3d(err, (1, p, p), ceil_mode=True))
     color = (err - err.mean(1, keepdim=True)).abs().mean()
-    return loss, {"rec": rec.detach(), "kl": kl.detach(), "cor": color.detach()}
+    return rec + kl_weight * kl, {"rec": rec.detach(), "kl": kl.detach(), "cor": color.detach()}

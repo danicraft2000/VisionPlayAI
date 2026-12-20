@@ -94,9 +94,11 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
         if os.path.exists(cpath):  # GroupNorm e ChannelNorm têm pesos do mesmo formato: confere antes
             with open(cpath, encoding="utf-8") as f:
                 init_cfg = json.load(f).get("config", {}).get("model", {}).get("vae", {})
-            if vae_norm(init_cfg) != vae_norm(cfg["model"]["vae"]):
-                raise ValueError(f"--init {init_from} usa vae.norm {vae_norm(init_cfg)} e esta receita usa "
-                                 f"{vae_norm(cfg['model']['vae'])}: os pesos não servem de partida")
+            def shape(c):
+                return f"norm {vae_norm(c)}, atalho {'sim' if c.get('shortcut') else 'não'}"
+            if shape(init_cfg) != shape(cfg["model"]["vae"]):
+                raise ValueError(f"--init {init_from} é um VAE de outro formato ({shape(init_cfg)}) e esta receita "
+                                 f"usa {shape(cfg['model']['vae'])}: os pesos não servem de partida")
         C.load_weights(vae, os.path.join(init_from, "vae.safetensors"), device=device)
         dpath = os.path.join(init_from, "disc.safetensors")
         if os.path.exists(dpath):
@@ -115,8 +117,6 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
 
     accum = max(1, int(tcfg.get("grad_accum", 1)))
     kl_w, gan_w = float(tcfg.get("kl_weight", 1e-6)), float(tcfg.get("gan_weight", 0.1))
-    loss_opts = {"color_space": str(tcfg.get("color_space", "rgb")), "chroma_weight": float(tcfg.get("chroma_weight", 1.0)),
-                 "lowfreq_weight": float(tcfg.get("lowfreq_weight", 0.0)), "lowfreq_pool": int(tcfg.get("lowfreq_pool", 8))}
     disc_start = int(tcfg.get("disc_start", total // 2))
     clip = float(tcfg.get("grad_clip", 1.0))
     log = C.RunLog(out_dir, total, "Treino do VAE", start=step, every=int(tcfg.get("log_every", 10)), quiet=quiet)
@@ -144,7 +144,7 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
             x = batch["video"].to(device, non_blocking=True)
             with C.autocast(device, dtype):
                 rec, mean, logvar = vae(x)
-                loss, parts = vae_loss(rec.float(), x, mean.float(), logvar.float(), kl_w, **loss_opts)
+                loss, parts = vae_loss(rec.float(), x, mean.float(), logvar.float(), kl_w)
                 if use_gan:
                     g = g_hinge_loss(disc(rec))
                     loss = loss + gan_w * g

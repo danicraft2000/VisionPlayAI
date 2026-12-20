@@ -12,7 +12,8 @@ def build_vae(cfg: dict):
     from .vae import VideoVAE
     return VideoVAE(in_ch=cfg.get("in_ch", 3), base=cfg.get("base", 64), mults=tuple(cfg.get("mults", (1, 2, 4, 4))),
                     blocks=cfg.get("blocks", 2), z_ch=cfg.get("z_ch", 16),
-                    time_down=tuple(cfg.get("time_down", (True, True, False))), norm=vae_norm(cfg))
+                    time_down=tuple(cfg.get("time_down", (True, True, False))), norm=vae_norm(cfg),
+                    shortcut=bool(cfg.get("shortcut", False)))
 
 
 def build_text_encoder(cfg: dict, vocab_size: int):
