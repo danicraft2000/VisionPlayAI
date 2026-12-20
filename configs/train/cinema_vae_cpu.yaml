@@ -27,8 +27,9 @@ train:
   precision: auto
   grad_clip: 1.0
   kl_weight: 1.0e-6
-  gan_weight: 0.05
-  disc_start: 4500           # o discriminador entra no último quarto: mais nitidez sem instabilidade
+  gan_weight: 0.0            # sem discriminador na CPU: com lote 2 ele não aprende e só piora
+                             # (testado: do passo 4500 ao 6000 o erro subiu ~20% e a cor puxou para o roxo)
+  disc_start: 4500
   calib_batches: 32
   log_every: 25
   save_every: 500
