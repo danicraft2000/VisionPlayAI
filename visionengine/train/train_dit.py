@@ -271,6 +271,7 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
                 or GENRES[(step // max(1, sample_every)) % len(GENRES)]
             prompt = tcfg.get("sample_prompt") or f"{g}: amostra do treino"
             pipe.generate(prompt, genre=g, seconds=None, steps=20, seed=0, channel=ch_id or None,
+                          cfg=float(tcfg.get("sample_cfg", 4.5)),
                           out=os.path.join(out_dir, "samples", f"dit_{step:07d}.mp4"), quiet=True)
         finally:
             dit.load_state_dict(backup)

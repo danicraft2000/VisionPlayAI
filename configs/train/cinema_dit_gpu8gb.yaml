@@ -28,5 +28,6 @@ train:
   save_every: 2000
   sample_every: 5000
   sample_genre: entretenimento
+  sample_cfg: 2.5            # guia das amostras: 4,5 escurece demais um modelo ainda novo
   sample_prompt: "cinematográfico, luz equilibrada, tons quentes, câmera panorâmica para a direita, formato widescreen de cinema; animação 3D, fantasia"
   lora: {enabled: true, rank: 16, alpha: 16, lr: 1.0e-4, steps: 3000}
