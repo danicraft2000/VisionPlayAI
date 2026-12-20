@@ -37,11 +37,14 @@ def test_vae_shortcut_carries_block_colors():
         for conv in (vae.encoder.conv_out.conv, vae.decoder.conv_out.conv):
             conv.weight.zero_()
             conv.bias.zero_()
-    lat = torch.rand(1, 3, 5, 4, 6) * 2 - 1  # uma cor por bloco: 8x8 pixels e quadros 0 | 1-4 | 5-8 | ...
-    x = lat.repeat_interleave(4, 2)[:, :, 3:].repeat_interleave(8, 3).repeat_interleave(8, 4)
+    # uma cor por grupo de quadros do latente (0 | 1-4 | 5-8 | ...) mais uma rampa na horizontal: a média de
+    # cada bloco é o valor no centro dele, e a ampliação bilinear refaz a rampa (longe da borda) no lugar certo
+    lat = torch.rand(1, 3, 5, 1, 1) * 1.6 - 0.8
+    ramp = (torch.arange(48) + 0.5).view(1, 1, 1, 1, 48) / 48 * 0.4 - 0.2
+    x = lat.repeat_interleave(4, 2)[:, :, 3:].expand(1, 3, 17, 32, 48) + ramp
     with torch.no_grad():
         rec, mean, _ = vae(x, sample=False)
-        assert torch.allclose(rec, x, atol=1e-5)
+        assert torch.allclose(rec[..., 4:-4], x[..., 4:-4], atol=1e-5)
         assert torch.allclose(vae.decode_chunked(mean, chunk=2), rec, atol=1e-5)
     from visionengine.models import build_vae
     old = build_vae({"base": 16, "mults": [1, 2, 2, 2], "blocks": 1, "z_ch": 4})

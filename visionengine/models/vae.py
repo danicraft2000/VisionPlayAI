@@ -153,7 +153,8 @@ def block_mean(x, time_factor: int, space_factor: int):
 
 class ShortcutUp(nn.Module):
     """Amplia o atalho do decodificador: cada quadro do latente vira time_factor quadros
-    (o 1º do vídeo vira um só) e cada pixel vira um bloco. No modo stream continua o pedaço anterior."""
+    (o 1º do vídeo vira um só) e cada quadro é ampliado de forma suave (bilinear), sem
+    os quadradinhos de repetir o pixel. No modo stream continua o pedaço anterior."""
 
     def __init__(self, time_factor: int, space_factor: int):
         super().__init__()
@@ -165,7 +166,10 @@ class ShortcutUp(nn.Module):
         if not (self.stream and self.started):
             y = y[:, :, self.tf - 1:]  # só o primeiro quadro do vídeo não se repete
         self.started = self.stream
-        return y.repeat_interleave(self.sf, dim=3).repeat_interleave(self.sf, dim=4)
+        b, c, t, h, w = y.shape
+        y = F.interpolate(y.transpose(1, 2).reshape(b * t, c, h, w), scale_factor=self.sf, mode="bilinear",
+                          align_corners=False)
+        return y.reshape(b, t, c, h * self.sf, w * self.sf).transpose(1, 2)
 
 
 def _init_shortcut(conv: nn.Conv3d, spread: bool) -> None:
