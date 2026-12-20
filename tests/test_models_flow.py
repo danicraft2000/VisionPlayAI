@@ -21,11 +21,40 @@ def test_vae_shapes_and_frame_rule():
         rec, mean, logvar = vae(x)
     assert mean.shape == (2, 4, 5, 4, 6) and rec.shape == x.shape
     loss, parts = vae_loss(rec, x, mean, logvar)
-    assert loss.ndim == 0 and set(parts) == {"rec", "kl"}
+    assert loss.ndim == 0 and set(parts) == {"rec", "kl", "cor"}
     with pytest.raises(ValueError):
         vae.encode(torch.zeros(1, 3, 16, 32, 48))  # precisa de 1 + 4k quadros
     with pytest.raises(ValueError):
         vae.encode(torch.zeros(1, 3, 17, 30, 48))  # múltiplos de 8
+
+
+def test_vae_loss_in_luma_chroma_always_corrects_the_color():
+    """Erro de brilho grande + erro de cor pequeno: em RGB o gradiente do L1 tem o mesmo sinal nos 3 canais
+    (nada sobre a cor); medido em brilho e cor, a parte de cor do gradiente aparece."""
+    from visionengine.models.vae import luma_chroma_l1
+    x = torch.zeros(1, 3, 1, 8, 8)
+    shift = torch.tensor([0.55, 0.50, 0.45]).view(1, 3, 1, 1, 1)  # mais claro e um pouco mais quente
+
+    def color_part_of_grad(**kw):
+        rec = (x + shift).requires_grad_(True)
+        loss, _ = vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1), **kw)
+        loss.backward()
+        g = rec.grad
+        return float((g - g.mean(1, keepdim=True)).abs().sum())
+
+    assert color_part_of_grad(color_space="rgb") == 0.0
+    assert color_part_of_grad(color_space="luma_chroma") > 0.0
+    gray = torch.full((1, 3, 1, 4, 4), 0.3)
+    assert abs(float(luma_chroma_l1(gray)) - 0.3 / 3 ** 0.5) < 1e-6  # erro só de brilho: |Y| / (1 + 2)
+    rec = x + shift
+    _, parts = vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1), color_space="luma_chroma")
+    assert abs(float(parts["rec"]) - 0.5) < 1e-6  # 'rec' continua sendo o L1 em RGB
+    assert abs(float(parts["cor"]) - 0.05 * 2 / 3) < 1e-6
+    plain, _ = vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1))
+    low, _ = vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1), lowfreq_weight=1.0)
+    assert abs(float(low) - 2 * float(plain)) < 1e-6  # erro liso: a versão reduzida mede o mesmo erro
+    with pytest.raises(ValueError):
+        vae_loss(rec, x, torch.zeros(1, 1), torch.zeros(1, 1), color_space="lab")
 
 
 def test_vae_is_causal():

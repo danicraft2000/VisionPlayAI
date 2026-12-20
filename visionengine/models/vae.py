@@ -263,7 +263,47 @@ class VideoVAE(nn.Module):
                 yield dec(z[:, :, i:i + chunk])
 
 
-def vae_loss(recon, x, mean, logvar, kl_weight: float = 1e-6):
-    rec = (recon - x).abs().mean()
+# base ortonormal brilho/cor: o brilho (Y) e duas diferenças de cor
+_LUMA_CHROMA = torch.tensor([[3 ** -0.5, 3 ** -0.5, 3 ** -0.5],
+                             [2 ** -0.5, 0.0, -(2 ** -0.5)],
+                             [6 ** -0.5, -2 * 6 ** -0.5, 6 ** -0.5]])
+
+
+def luma_chroma_l1(err, chroma_weight: float = 1.0):
+    """L1 de um erro [B,3,...] medido em brilho e cor, e não em R, G e B.
+
+    Em RGB, num pixel em que o erro de brilho é maior que o de cor, os três canais
+    erram para o mesmo lado: o gradiente do L1 tem o mesmo sinal nos três e não diz
+    nada sobre a cor (numa reconstrução ainda borrada isso é a maioria dos pixels).
+    Aqui brilho e cor têm cada um o seu sinal, e a cor sempre recebe correção.
+    """
+    y = torch.einsum("ij,bj...->bi...", _LUMA_CHROMA.to(err.device, err.dtype), err).abs()
+    return (y[:, 0].mean() + 2 * chroma_weight * y[:, 1:].mean()) / (1 + 2 * chroma_weight)
+
+
+def vae_loss(recon, x, mean, logvar, kl_weight: float = 1e-6, color_space: str = "rgb",
+             chroma_weight: float = 1.0, lowfreq_weight: float = 0.0, lowfreq_pool: int = 8):
+    """Perda do VAE. 'rec' é sempre o L1 em RGB (para comparar treinos) e 'cor' o erro de cor.
+
+    color_space 'luma_chroma' mede o L1 em brilho e cor (ver luma_chroma_l1).
+    lowfreq_weight soma o mesmo L1 com o erro reduzido lowfreq_pool vezes: as
+    frequências baixas (a cor e a luz de cada região) recebem um sinal limpo, sem o
+    ruído dos detalhes finos que o VAE ainda não acerta.
+    """
+    err = recon - x
+    rec = err.abs().mean()
     kl = 0.5 * (mean.pow(2) + logvar.exp() - 1.0 - logvar).mean()
-    return rec + kl_weight * kl, {"rec": rec.detach(), "kl": kl.detach()}
+    if color_space == "rgb":
+        main = rec
+        measure = lambda e: e.abs().mean()  # noqa: E731
+    elif color_space == "luma_chroma":
+        main = luma_chroma_l1(err, chroma_weight)
+        measure = lambda e: luma_chroma_l1(e, chroma_weight)  # noqa: E731
+    else:
+        raise ValueError(f"color_space desconhecido: {color_space} (use rgb ou luma_chroma)")
+    loss = main + kl_weight * kl
+    if lowfreq_weight > 0:
+        p = int(lowfreq_pool)
+        loss = loss + lowfreq_weight * measure(F.avg_pool3d(err, (1, p, p), ceil_mode=True))
+    color = (err - err.mean(1, keepdim=True)).abs().mean()
+    return loss, {"rec": rec.detach(), "kl": kl.detach(), "cor": color.detach()}
