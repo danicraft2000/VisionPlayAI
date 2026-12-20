@@ -2,11 +2,17 @@
 from __future__ import annotations
 
 
+def vae_norm(cfg: dict) -> str:
+    """Normalização do VAE de uma configuração. Sem a chave 'norm' é um treino antigo,
+    feito com GroupNorm ('group'); os YAML de hoje dizem norm: channel."""
+    return str(cfg.get("norm", "group"))
+
+
 def build_vae(cfg: dict):
     from .vae import VideoVAE
     return VideoVAE(in_ch=cfg.get("in_ch", 3), base=cfg.get("base", 64), mults=tuple(cfg.get("mults", (1, 2, 4, 4))),
                     blocks=cfg.get("blocks", 2), z_ch=cfg.get("z_ch", 16),
-                    time_down=tuple(cfg.get("time_down", (True, True, False))))
+                    time_down=tuple(cfg.get("time_down", (True, True, False))), norm=vae_norm(cfg))
 
 
 def build_text_encoder(cfg: dict, vocab_size: int):

@@ -66,6 +66,28 @@ def cond(b=2, L=6):
             "text_pooled": torch.randn(b, 32), "genre": torch.tensor([1, 0][:b]), "channel": torch.tensor([2, 0][:b])}
 
 
+def test_vae_norm_keeps_the_color_of_each_frame():
+    """O GroupNorm com 1 canal por grupo (VAE pequeno) zerava um quadro de cor lisa: a cor média
+    sumia e a reconstrução saía cinza. O ChannelNorm normaliza cada pixel nos canais e guarda a cor."""
+    from visionengine.models.vae import ChannelNorm, FrameNorm
+    torch.manual_seed(0)
+    warm = torch.randn(1, 32, 1, 1, 1).expand(1, 32, 2, 6, 6)  # quadro "liso": um vetor por pixel
+    cold = torch.randn(1, 32, 1, 1, 1).expand(1, 32, 2, 6, 6)
+    old = FrameNorm(32)
+    assert old(warm).abs().max() < 1e-3 and old(cold).abs().max() < 1e-3  # a cor some
+    new = ChannelNorm(32)
+    assert (new(warm) - new(cold)).abs().mean() > 0.5  # a cor fica
+    x = torch.randn(2, 32, 3, 8, 10)
+    assert torch.allclose(new(x)[..., :4, :5], new(x[..., :4, :5]), atol=1e-6)  # não depende do tamanho do quadro
+    assert VideoVAE(base=16, mults=(1, 2), blocks=1, z_ch=4, time_down=(True,)).norm_kind == "channel"
+    from visionengine.models import build_vae
+    small = {"base": 16, "mults": [1, 2], "blocks": 1, "z_ch": 4, "time_down": [True]}
+    assert build_vae(small).norm_kind == "group"  # config sem 'norm' = treino antigo, feito com GroupNorm
+    assert build_vae(dict(small, norm="channel")).norm_kind == "channel"
+    with pytest.raises(ValueError):
+        VideoVAE(base=16, mults=(1, 2), blocks=1, z_ch=4, time_down=(True,), norm="batch")
+
+
 def test_dit_shapes_zero_init_and_gradients():
     dit = tiny_dit()
     x = torch.randn(2, 4, 3, 8, 6)

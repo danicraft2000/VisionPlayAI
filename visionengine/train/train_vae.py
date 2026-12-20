@@ -15,13 +15,14 @@ para a resolução maior (GPU).
 """
 from __future__ import annotations
 
+import json
 import os
 import warnings
 from typing import Optional
 
 import torch
 
-from ..models import build_vae, count_params
+from ..models import build_vae, count_params, vae_norm
 from ..models.discriminator import PatchDiscriminator3d, d_hinge_loss, g_hinge_loss
 from ..models.vae import vae_loss
 from . import common as C
@@ -89,6 +90,13 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
         if not quiet:
             print(f"Continuando o treino do VAE do passo {step}.")
     elif init_from:
+        cpath = os.path.join(init_from, "config.json")
+        if os.path.exists(cpath):  # GroupNorm e ChannelNorm têm pesos do mesmo formato: confere antes
+            with open(cpath, encoding="utf-8") as f:
+                init_cfg = json.load(f).get("config", {}).get("model", {}).get("vae", {})
+            if vae_norm(init_cfg) != vae_norm(cfg["model"]["vae"]):
+                raise ValueError(f"--init {init_from} usa vae.norm {vae_norm(init_cfg)} e esta receita usa "
+                                 f"{vae_norm(cfg['model']['vae'])}: os pesos não servem de partida")
         C.load_weights(vae, os.path.join(init_from, "vae.safetensors"), device=device)
         dpath = os.path.join(init_from, "disc.safetensors")
         if os.path.exists(dpath):

@@ -33,6 +33,36 @@ class FrameNorm(nn.GroupNorm):
         return y.reshape(b, t, c, h, w).transpose(1, 2)
 
 
+class ChannelNorm(nn.Module):
+    """LayerNorm nos canais de cada pixel, quadro a quadro (o padrão do VAE).
+
+    Não usa estatística do quadro inteiro. Por isso a cor média de cada quadro
+    passa pela rede: o GroupNorm com um canal por grupo (VAE pequeno) apagava a
+    cor e a luz médias e a reconstrução saía cinza. E o resultado não depende do
+    tamanho do quadro: o que treinou em 192x80 funciona igual em 768x320.
+    """
+
+    def __init__(self, ch: int, eps: float = 1e-6):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(ch))
+        self.bias = nn.Parameter(torch.zeros(ch))
+        self.eps = eps
+
+    def forward(self, x):
+        # o layer_norm do PyTorch acumula média e variância em fp32 mesmo com entrada bf16/fp16
+        y = F.layer_norm(x.movedim(1, -1), (x.shape[1],), self.weight.to(x.dtype), self.bias.to(x.dtype), self.eps)
+        return y.movedim(-1, 1).contiguous()
+
+
+def make_norm(ch: int, kind: str = "channel") -> nn.Module:
+    """'channel' (padrão): ChannelNorm. 'group': o GroupNorm quadro a quadro das versões antigas."""
+    if kind == "channel":
+        return ChannelNorm(ch)
+    if kind == "group":
+        return FrameNorm(ch)
+    raise ValueError(f"vae.norm desconhecida: {kind} (use channel ou group)")
+
+
 class CausalConv3d(nn.Module):
     """Conv3d que só olha para trás no tempo (repete o 1º quadro como passado).
 
@@ -62,10 +92,10 @@ class CausalConv3d(nn.Module):
 
 
 class ResBlock3d(nn.Module):
-    def __init__(self, cin: int, cout: int):
+    def __init__(self, cin: int, cout: int, norm: str = "channel"):
         super().__init__()
-        self.n1, self.c1 = FrameNorm(cin), CausalConv3d(cin, cout)
-        self.n2, self.c2 = FrameNorm(cout), CausalConv3d(cout, cout)
+        self.n1, self.c1 = make_norm(cin, norm), CausalConv3d(cin, cout)
+        self.n2, self.c2 = make_norm(cout, norm), CausalConv3d(cout, cout)
         self.skip = nn.Conv3d(cin, cout, 1) if cin != cout else nn.Identity()
 
     def forward(self, x):
@@ -107,20 +137,20 @@ class Up(nn.Module):
 
 
 class Encoder(nn.Module):
-    def __init__(self, in_ch, base, mults, blocks, z_ch, time_down):
+    def __init__(self, in_ch, base, mults, blocks, z_ch, time_down, norm="channel"):
         super().__init__()
         self.conv_in = CausalConv3d(in_ch, base)
         layers, ch = [], base
         for i, m in enumerate(mults):
             out = base * m
             for _ in range(blocks):
-                layers.append(ResBlock3d(ch, out))
+                layers.append(ResBlock3d(ch, out, norm))
                 ch = out
             if i < len(mults) - 1:
                 layers.append(Down(ch, time=time_down[i]))
         self.body = nn.Sequential(*layers)
-        self.mid = nn.Sequential(ResBlock3d(ch, ch), ResBlock3d(ch, ch))
-        self.norm = FrameNorm(ch)
+        self.mid = nn.Sequential(ResBlock3d(ch, ch, norm), ResBlock3d(ch, ch, norm))
+        self.norm = make_norm(ch, norm)
         self.conv_out = CausalConv3d(ch, 2 * z_ch)
 
     def forward(self, x):
@@ -128,21 +158,21 @@ class Encoder(nn.Module):
 
 
 class Decoder(nn.Module):
-    def __init__(self, out_ch, base, mults, blocks, z_ch, time_down):
+    def __init__(self, out_ch, base, mults, blocks, z_ch, time_down, norm="channel"):
         super().__init__()
         ch = base * mults[-1]
         self.conv_in = CausalConv3d(z_ch, ch)
-        self.mid = nn.Sequential(ResBlock3d(ch, ch), ResBlock3d(ch, ch))
+        self.mid = nn.Sequential(ResBlock3d(ch, ch, norm), ResBlock3d(ch, ch, norm))
         layers = []
         for i, m in reversed(list(enumerate(mults))):
             out = base * m
             for _ in range(blocks + 1):
-                layers.append(ResBlock3d(ch, out))
+                layers.append(ResBlock3d(ch, out, norm))
                 ch = out
             if i > 0:
                 layers.append(Up(ch, time=time_down[i - 1]))
         self.body = nn.Sequential(*layers)
-        self.norm = FrameNorm(ch)
+        self.norm = make_norm(ch, norm)
         self.conv_out = CausalConv3d(ch, out_ch)
 
     def forward(self, z):
@@ -151,14 +181,15 @@ class Decoder(nn.Module):
 
 class VideoVAE(nn.Module):
     def __init__(self, in_ch: int = 3, base: int = 64, mults=(1, 2, 4, 4), blocks: int = 2, z_ch: int = 16,
-                 time_down=(True, True, False), scale: float = 1.0, shift: float = 0.0):
+                 time_down=(True, True, False), scale: float = 1.0, shift: float = 0.0, norm: str = "channel"):
         super().__init__()
         assert len(time_down) == len(mults) - 1
         self.z_ch = z_ch
+        self.norm_kind = norm
         self.space_factor = 2 ** (len(mults) - 1)
         self.time_factor = 2 ** sum(bool(t) for t in time_down)
-        self.encoder = Encoder(in_ch, base, mults, blocks, z_ch, time_down)
-        self.decoder = Decoder(in_ch, base, mults, blocks, z_ch, time_down)
+        self.encoder = Encoder(in_ch, base, mults, blocks, z_ch, time_down, norm)
+        self.decoder = Decoder(in_ch, base, mults, blocks, z_ch, time_down, norm)
         # normalização dos latentes para o DiT (calculada depois do treino do VAE)
         self.register_buffer("latent_scale", torch.tensor(float(scale)))
         self.register_buffer("latent_shift", torch.tensor(float(shift)))
