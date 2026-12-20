@@ -156,8 +156,25 @@ def analyze_video(path: str) -> dict:
 F_Y, F_STD, F_SAT, F_WARM, F_DARK, F_TV, F_DIFF, F_DX, F_DY, F_RES = range(10)
 
 
+def _lasting_change(f: np.ndarray, i: int) -> float:
+    """Quanto luz, contraste e cor mudaram de vez no quadro i (3 quadros antes x 3 depois), comparado com a
+    variação dentro de cada lado. Um corte muda de vez; um clarão ou um tremor da película, não."""
+    cols = [F_Y, F_STD, F_SAT, F_WARM, F_DARK]
+    before, after = f[max(0, i - 3):i][:, cols], f[i:i + 3][:, cols]
+    if len(before) < 2 or len(after) < 2:
+        return 0.0
+    jump = float(np.abs(after.mean(0) - before.mean(0)).sum())
+    inside = float(np.abs(np.diff(before, axis=0)).sum(1).mean() + np.abs(np.diff(after, axis=0)).sum(1).mean()) / 2
+    return jump / (inside + 1e-3)
+
+
 def find_cuts(f: np.ndarray) -> np.ndarray:
-    """Cortes: um salto na diferença entre quadros bem acima da vizinhança (ou troca forte de cores)."""
+    """Cortes: um salto na diferença entre quadros bem acima da vizinhança, ou uma troca forte de cores.
+
+    Em cena de ação a diferença entre quadros já é alta o tempo todo e o corte não se
+    destaca nela. Por isso vale também uma troca de cores bem acima da vizinhança,
+    com a imagem mudando junto e a mudança ficando (não é um clarão).
+    """
     d, tv = f[:, F_DIFF], f[:, F_TV]
     n = len(d)
     cut = np.zeros(n, bool)
@@ -165,7 +182,11 @@ def find_cuts(f: np.ndarray) -> np.ndarray:
         lo, hi = max(1, i - 6), min(n, i + 7)
         around = np.concatenate([d[lo:i], d[i + 1:hi]])
         base = float(np.median(around)) if len(around) else 0.0
-        cut[i] = (d[i] > 0.07 and d[i] > 3.0 * base + 0.02) or (tv[i] > 0.5 and d[i] > 0.05)
+        around_tv = np.concatenate([tv[lo:i], tv[i + 1:hi]])
+        base_tv = float(np.median(around_tv)) if len(around_tv) else 0.0
+        cut[i] = ((d[i] > 0.07 and d[i] > 3.0 * base + 0.02) or (tv[i] > 0.5 and d[i] > 0.05)
+                  or (tv[i] > 0.3 and tv[i] > 2.5 * base_tv + 0.05 and d[i] > 1.3 * base + 0.03
+                      and _lasting_change(f, i) > 2.0))
     return cut
 
 

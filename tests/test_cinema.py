@@ -76,6 +76,20 @@ def test_find_cuts_and_scenes_respect_cuts_and_black_frames():
         == [(0.0, 10.0), (10.0, 20.0)]
 
 
+def test_find_cuts_inside_action_scenes():
+    """Em cena de ação a diferença entre quadros já é alta e o corte não se destaca nela: vale a troca de
+    cores bem acima da vizinhança, se a imagem muda de vez. Um clarão (volta ao que era) não é corte."""
+    rng = np.random.default_rng(0)
+    f = _feats(80)
+    f[:, prep.F_DIFF] = 0.2 + rng.uniform(-0.03, 0.03, 80)     # tudo se mexendo muito
+    f[:, prep.F_TV] = 0.1 + rng.uniform(-0.03, 0.03, 80)
+    f[30, prep.F_DIFF], f[30, prep.F_TV] = 0.32, 0.42          # corte: outra luz e outra cor dali em diante
+    f[30:, prep.F_Y], f[30:, prep.F_WARM] = 0.25, -0.2
+    f[60, prep.F_DIFF], f[60, prep.F_TV] = 0.32, 0.42          # clarão: um quadro só, depois volta
+    f[60, prep.F_Y] = 0.6
+    assert list(np.where(prep.find_cuts(f))[0]) == [30]
+
+
 def _scene(**kw):
     stats = [0.0] * 10
     stats[prep.F_Y], stats[prep.F_STD], stats[prep.F_SAT], stats[prep.F_WARM] = 0.45, 0.2, 0.3, 0.0
