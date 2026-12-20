@@ -53,7 +53,7 @@ worker 24 h: gera cada episódio 2 h antes · confere créditos · sem créditos
 
 | Parte | Arquivo |
 |---|---|
-| VAE 3D causal (8× no espaço, 4× no tempo, 1 + 4k quadros) + discriminador PatchGAN | `models/vae.py`, `models/discriminator.py` |
+| VAE 3D causal (8× no espaço, 4× no tempo, 1 + 4k quadros) com atalho de cor (como no DC-AE) + discriminador PatchGAN | `models/vae.py`, `models/discriminator.py` |
 | DiT de vídeo: patches (1,2,2), adaLN-Zero, RoPE 3D, QK-norm, atenção cruzada, gênero e canal | `models/dit.py`, `models/layers.py` |
 | Rectified flow: t logit-normal, Euler/Heun, CFG, quadros de contexto | `diffusion/flow.py` |
 | Kernels Triton (RMSNorm, LayerNorm + modulação) e C++/CUDA (RoPE, SwiGLU) | `kernels/`, `csrc/` |
@@ -177,6 +177,7 @@ Detalhes da receita:
 - **Quadro de cinema 2,4:1:** 192x80 na CPU, 384x160 na GPU de 8 GB, 576x240 na de 12 GB e 768x320 na de 24 GB. Vídeos 4:3 são cortados em altura, cada vez numa posição.
 - **Em etapas:** `--stop-at N` salva no passo N. O mesmo comando com `--resume` continua com o mesmo plano de taxa de aprendizado.
 - **`--init PASTA`:** começa dos pesos de outro treino. O VAE é convolucional e o DiT usa RoPE, então pesos treinados em 192x80 servem de partida para 384x160. Só vale para o mesmo tamanho de modelo: a CPU e a GPU de 8 GB usam `vae_small` e `dit_small`. As de 12 e 24 GB usam modelos maiores e treinam do zero.
+- **VAE com atalho de cor:** no primeiro treino na CPU o VAE aprendia a forma das cenas e devolvia tudo cinza. Eram dois problemas. A normalização apagava a cor média de cada quadro: agora ela é feita pixel a pixel (`vae.norm: channel`). E o modelo ficava preso num "equilíbrio cinza", em que o codificador não guardava a cor porque o decodificador não a usava. Agora a média de cada bloco (8x8 pixels e 4 quadros) vai direto para o latente e volta somada à saída, ampliada de forma suave (`vae.shortcut: true`, como no DC-AE). Com 500 passos, esse VAE erra metade do que o antigo errava com 2000, e com a cor certa. Treinos antigos, sem essas chaves, continuam abrindo como foram treinados.
 - **Latentes guardados:** na CPU, o DiT treina com os clipes já codificados pelo VAE (`data.cache_latents`). Cada clipe passa uma vez pelo VAE, em vez de uma vez por passo.
 - **bf16 na CPU:** processadores com bf16 nativo (Intel com AMX, AMD Zen 4) treinam cerca de 2 vezes mais rápido. O motor detecta sozinho.
 - **Wikimedia:** ela pede um contato no User-Agent e recusa quem não tem (erro 429). Na sua máquina, defina `VISIONENGINE_CONTACT` com seu e-mail ou site antes de baixar. O contato só entra se você definir.
