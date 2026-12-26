@@ -27,7 +27,8 @@ def build_dit(cfg: dict, in_ch: int, text_dim: int):
     return VideoDiT(in_ch=in_ch, dim=cfg.get("dim", 384), depth=cfg.get("depth", 12), heads=cfg.get("heads", 6),
                     text_dim=text_dim, patch=tuple(cfg.get("patch", (1, 2, 2))), num_genres=cfg.get("num_genres", 8),
                     num_channels=cfg.get("num_channels", 64), mlp_mult=cfg.get("mlp_mult", 8 / 3),
-                    grad_checkpoint=cfg.get("grad_checkpoint", False))
+                    grad_checkpoint=cfg.get("grad_checkpoint", False),
+                    position_features=cfg.get("position_features", False))
 
 
 def count_params(model) -> int:

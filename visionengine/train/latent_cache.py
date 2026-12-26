@@ -34,10 +34,16 @@ def file_digest(path: str, chunk: int = 1 << 20) -> str:
 
 
 def cache_key(vae_path: str, dcfg: dict) -> dict:
-    return {"version": CACHE_VERSION, "vae": file_digest(vae_path), "manifest": file_digest(dcfg["manifest"]),
-            "size": [int(v) for v in dcfg.get("size", (64, 64))], "frames": int(dcfg.get("frames", 17)),
-            "fps": float(dcfg.get("fps", 12)), "per_scene": int(dcfg.get("cache_latents", 1)),
-            "seed": int(dcfg.get("seed", 0))}
+    source = dcfg.get("source", "manifest")
+    key = {"version": CACHE_VERSION, "vae": file_digest(vae_path), "source": source,
+           "size": [int(v) for v in dcfg.get("size", (64, 64))], "frames": int(dcfg.get("frames", 17)),
+           "fps": float(dcfg.get("fps", 12)), "per_scene": int(dcfg.get("cache_latents", 1)),
+           "seed": int(dcfg.get("seed", 0))}
+    if source == "landscapes":
+        key["synthetic_n"] = int(dcfg.get("synthetic_n", 128))
+    else:
+        key["manifest"] = file_digest(dcfg["manifest"])
+    return key
 
 
 def build_latent_cache(vae, vae_path: str, dcfg: dict, out_path: str, device, dtype=None,
@@ -55,12 +61,17 @@ def build_latent_cache(vae, vae_path: str, dcfg: dict, out_path: str, device, dt
             if json.load(f).get("key") == key:
                 say(f"Usando os latentes já guardados em {out_path}.")
                 return out_path
-    data = VideoClipDataset(dcfg["manifest"], frames=key["frames"], size=tuple(key["size"]), fps=key["fps"],
-                            seed=key["seed"], channel_ids=channel_ids, repeats=key["per_scene"], fixed=True)
+    if key["source"] == "landscapes":
+        data = C.build_dataset(dcfg)
+    else:
+        data = VideoClipDataset(dcfg["manifest"], frames=key["frames"], size=tuple(key["size"]), fps=key["fps"],
+                                seed=key["seed"], channel_ids=channel_ids, repeats=key["per_scene"], fixed=True)
     workers = int(dcfg.get("workers", 0))
-    loader = DataLoader(data, batch_size=4, shuffle=False, num_workers=workers, collate_fn=collate)
-    say(f"Guardando os latentes: {len(data.items)} cenas viram {len(data)} clipes (pesos das fontes x "
-        f"{key['per_scene']}); o VAE passa uma vez por clipe e depois o DiT treina só com eles.")
+    # Refazer o cache numa sessão nova não pode consumir o RNG do treino.
+    loader = DataLoader(data, generator=torch.Generator().manual_seed(key["seed"]),
+                        batch_size=int(dcfg.get("cache_batch_size", 4)), shuffle=False,
+                        num_workers=workers, collate_fn=collate)
+    say(f"Guardando latentes de {len(data)} clipes. O VAE passa uma vez por clipe e depois o DiT treina só com eles.")
     prog = Progress(len(data), "Guardando latentes", unit="clipes", every=5.0, quiet=quiet)
     zs, caps, genres, chans = [], [], [], []
     vae.eval()
@@ -82,5 +93,5 @@ def build_latent_cache(vae, vae_path: str, dcfg: dict, out_path: str, device, dt
     os.replace(out_path + ".tmp", out_path)
     C.write_json(meta_path, {"format": "visionengine.latents/1", "key": key, "shape": list(lat.shape),
                              "captions": caps, "genres": genres, "channels": chans})
-    say(f"Latentes guardados: {lat.shape[0]} clipes, {lat.numel() * 2 / 1e6:.0f} MB.")
+    say(f"Latentes guardados: {lat.shape[0]} clipes, {lat.numel() * 2 / 1e6:.2f} MB.")
     return out_path

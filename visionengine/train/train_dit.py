@@ -21,7 +21,7 @@ import json
 import os
 import random
 import warnings
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 import torch
 
@@ -65,7 +65,8 @@ def train_tokenizer(texts: List[str], vocab_size: int, path: str, quiet: bool = 
     tok = BPETokenizer.train(texts, vocab_size=vocab_size, min_freq=2,
                              progress=(lambda done, total: prog.set(done)) if prog else None)
     if prog:
-        prog.close()
+        prog.total = max(1, tok.vocab_size - 260)
+        prog.set(len(tok.merges))
     tok.save(path)
     return tok
 
@@ -90,7 +91,7 @@ def _load_vae(vae_dir: str, device):
 def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bool = False,
               max_steps: Optional[int] = None, quiet: bool = False, channel_pkg=None,
               base_dir: Optional[str] = None, stop_at: Optional[int] = None,
-              init_from: Optional[str] = None) -> str:
+              init_from: Optional[str] = None, on_checkpoint: Optional[Callable[[int], None]] = None) -> str:
     C.seed_everything(int(cfg.get("seed", 0)))
     device = C.pick_device(cfg.get("device", "auto"))
     tcfg, dcfg, mcfg = cfg["train"], dict(cfg["data"]), cfg["model"]
@@ -144,6 +145,9 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
     elif mcfg["text"].get("tokenizer"):
         tok = BPETokenizer.load(mcfg["text"]["tokenizer"])
         tok.save(tok_path)
+    elif dcfg.get("source") == "landscapes":
+        from ..data.landscapes import CAPTIONS
+        tok = train_tokenizer(list(CAPTIONS), int(mcfg["text"].get("vocab_size", 1024)), tok_path, quiet)
     else:
         extra = []
         if dcfg.get("source") == "manifest" and dcfg.get("manifest"):
@@ -184,6 +188,9 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
 
     total = int(max_steps or (lcfg.get("steps") if use_lora and lcfg.get("steps") else tcfg.get("steps", 1000)))
     step = 0
+    consumed = 0
+    batch_size = int(tcfg.get("batch_size", 1))
+    accum = max(1, int(tcfg.get("grad_accum", 1)))
     if resuming:
         if use_lora:
             dit.load_state_dict(C.safetensors_io.load_file(os.path.join(out_dir, "lora_train.safetensors"), device=str(device)), strict=False)
@@ -196,11 +203,15 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
             for n, v in C.safetensors_io.load_file(os.path.join(out_dir, "dit.safetensors")).items():
                 if n in ema.shadow:
                     ema.shadow[n].copy_(v)
-        step = C.load_trainer_state(state_path, [opt], [scaler])["step"]
+        state = C.load_trainer_state(state_path, [opt], [scaler])
+        step = state["step"]
+        previous_batch = state["extra"].get("batch_size", batch_size)
+        consumed = state["extra"].get("consumed", step * accum) * previous_batch // batch_size
+        del state
         ema.steps = step  # a média continua de onde estava (sem reaquecer)
         say(f"Continuando o treino do DiT do passo {step}.")
 
-    if dcfg.get("cache_latents") and dcfg.get("source") == "manifest":
+    if dcfg.get("cache_latents") and dcfg.get("source") in ("manifest", "landscapes"):
         from ..data.dataset import LatentDataset
         from .latent_cache import build_latent_cache
         cache = build_latent_cache(vae, os.path.join(vae_dir, "vae.safetensors"), dcfg,
@@ -211,12 +222,10 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
     else:
         data = C.build_dataset(dcfg, channel_ids=channels, num_channels=int(dcfg.get("synthetic_channels", 0)))
         workers = int(dcfg.get("workers", 0))
-    loader = C.build_loader(data, int(tcfg.get("batch_size", 1)), workers, seed=int(cfg.get("seed", 0)) + step)
-    batches = C.infinite(loader)
+    batches = C.training_batches(data, batch_size, workers, int(cfg.get("seed", 0)), consumed)
     style = channel_style(channel_pkg) if channel_pkg is not None else ""
     p_uncond = float(tcfg.get("cond_dropout", 0.1))
     p_ctx = float(tcfg.get("context_prob", 0.3))
-    accum = max(1, int(tcfg.get("grad_accum", 1)))
     clip = float(tcfg.get("grad_clip", 1.0))
     save_every = int(tcfg.get("save_every", 1000))
     sample_every = int(tcfg.get("sample_every", 0))
@@ -256,8 +265,11 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
                 C.copy_file(os.path.join(vae_dir, "vae.safetensors"), vae_dst)
             if channel_pkg is not None:
                 C.write_json(os.path.join(out_dir, "channel.json"), channel_pkg.raw)
-        C.save_trainer_state(state_path, step, [opt], [scaler])
+        C.save_trainer_state(state_path, step, [opt], [scaler],
+                             C.training_progress(dit, dtype, consumed, batch_size, accum))
         C.write_json(os.path.join(out_dir, "config.json"), run_config())
+        if on_checkpoint:
+            on_checkpoint(step)
 
     def sample() -> None:
         from ..pipeline import VisionPipeline
@@ -290,6 +302,7 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
         loss_sum = 0.0
         for _ in range(accum):
             batch = next(batches)
+            consumed += 1
             if "latent" in batch:
                 z = batch["latent"].to(device, non_blocking=True).float()
             else:
@@ -322,15 +335,13 @@ def train_dit(cfg: dict, out_dir: str, vae_dir: Optional[str] = None, resume: bo
                 loss = flow_loss(dit, z, cond, ctx_mask=ctx_mask)
             scaler.scale(loss / accum).backward()
             loss_sum += float(loss.detach()) / accum
-        scaler.unscale_(opt)
-        gnorm = torch.nn.utils.clip_grad_norm_(params, clip)
-        scaler.step(opt)
-        scaler.update()
-        opt.zero_grad(set_to_none=True)
+        gnorm = C.optimizer_step(opt, scaler, params, clip)
+        if gnorm is None:
+            continue
         ema.update(dit)
         log.add(step, loss=loss_sum, grad=float(gnorm))
         step += 1
-        if step % save_every == 0 and step < total:
+        if step % save_every == 0 and step < limit:
             save()
         if sample_every and step % sample_every == 0:
             try:

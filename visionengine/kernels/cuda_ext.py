@@ -11,22 +11,21 @@ import warnings
 import torch
 
 CSRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "csrc")
-_mod = None
-_tried = False
+_modules = {}
 
 
 def load_extension(verbose: bool = False, force_cpu: bool = False):
-    global _mod, _tried
-    if _tried:
-        return _mod
-    _tried = True
+    with_cuda = not force_cpu and torch.cuda.is_available()
+    if with_cuda in _modules:
+        return _modules[with_cuda]
     try:
         from torch.utils.cpp_extension import CUDA_HOME, load
-        with_cuda = (not force_cpu) and torch.cuda.is_available() and CUDA_HOME is not None
+        if with_cuda and CUDA_HOME is None:
+            raise RuntimeError("CUDA Toolkit não encontrado (CUDA_HOME)")
         sources = [os.path.join(CSRC, "visionengine_ops.cpp")]
         if with_cuda:
             sources.append(os.path.join(CSRC, "visionengine_ops_kernels.cu"))
-        _mod = load(
+        mod = load(
             name="visionengine_ops_cuda" if with_cuda else "visionengine_ops_cpu",
             sources=sources,
             extra_cflags=["-O3"] + (["-DWITH_CUDA"] if with_cuda else []),
@@ -36,8 +35,9 @@ def load_extension(verbose: bool = False, force_cpu: bool = False):
         )
     except Exception as e:  # pragma: no cover - depende do compilador da máquina
         warnings.warn(f"extensão C++/CUDA indisponível, usando PyTorch puro: {e}")
-        _mod = None
-    return _mod
+        mod = None
+    _modules[with_cuda] = mod
+    return mod
 
 
 class _Rope(torch.autograd.Function):

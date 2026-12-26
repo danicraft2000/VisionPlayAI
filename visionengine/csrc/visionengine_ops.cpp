@@ -7,7 +7,9 @@
 #include <cmath>
 
 #ifdef WITH_CUDA
-#include <ATen/cuda/CUDAContext.h>
+#include <c10/cuda/CUDAGuard.h>
+#include <c10/cuda/CUDAException.h>
+#include <c10/cuda/CUDAStream.h>
 void ve_rope_launch(int dtype, const void* x, const float* cs, const float* sn, void* y,
                     long rows, long n, long half, bool inverse, cudaStream_t stream);
 void ve_swiglu_fwd_launch(int dtype, const void* a, const void* b, void* y, long numel, cudaStream_t stream);
@@ -28,16 +30,19 @@ at::Tensor rope(at::Tensor x, at::Tensor cos, at::Tensor sin, bool inverse) {
   TORCH_CHECK(x.dim() >= 2, "rope: x precisa de pelo menos 2 dimensões");
   x = x.contiguous();
   const long d = x.size(-1), n = x.size(-2), half = d / 2;
-  TORCH_CHECK(d % 2 == 0, "rope: a última dimensão precisa ser par");
-  TORCH_CHECK(cos.size(0) == n && cos.size(1) == half && sin.sizes() == cos.sizes(), "rope: cos/sin com forma errada");
+  TORCH_CHECK(d > 0 && n > 0 && d % 2 == 0, "rope: dimensão vazia ou ímpar");
+  TORCH_CHECK(cos.dim() == 2 && cos.size(0) == n && cos.size(1) == half && sin.sizes() == cos.sizes(),
+              "rope: cos/sin com forma errada");
   auto cs = cos.to(x.device(), at::kFloat).contiguous();
   auto sn = sin.to(x.device(), at::kFloat).contiguous();
   const long rows = x.numel() / (n * d);
   auto y = at::empty_like(x);
 #ifdef WITH_CUDA
   if (x.is_cuda()) {
+    const c10::cuda::CUDAGuard guard(x.device());
     ve_rope_launch(dtype_code(x), x.data_ptr(), cs.data_ptr<float>(), sn.data_ptr<float>(), y.data_ptr(),
-                   rows, n, half, inverse, at::cuda::getCurrentCUDAStream());
+                   rows, n, half, inverse, c10::cuda::getCurrentCUDAStream());
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
     return y;
   }
 #endif
@@ -67,13 +72,16 @@ at::Tensor rope(at::Tensor x, at::Tensor cos, at::Tensor sin, bool inverse) {
 static inline float sigmoidf(float v) { return 1.f / (1.f + std::exp(-v)); }
 
 at::Tensor swiglu_fwd(at::Tensor a, at::Tensor b) {
-  TORCH_CHECK(a.sizes() == b.sizes() && a.scalar_type() == b.scalar_type(), "swiglu: a e b diferentes");
+  TORCH_CHECK(a.sizes() == b.sizes() && a.scalar_type() == b.scalar_type() && a.device() == b.device(),
+              "swiglu: a e b diferentes");
   a = a.contiguous(); b = b.contiguous();
   auto y = at::empty_like(a);
   const long numel = a.numel();
 #ifdef WITH_CUDA
   if (a.is_cuda()) {
-    ve_swiglu_fwd_launch(dtype_code(a), a.data_ptr(), b.data_ptr(), y.data_ptr(), numel, at::cuda::getCurrentCUDAStream());
+    const c10::cuda::CUDAGuard guard(a.device());
+    ve_swiglu_fwd_launch(dtype_code(a), a.data_ptr(), b.data_ptr(), y.data_ptr(), numel, c10::cuda::getCurrentCUDAStream());
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
     return y;
   }
 #endif
@@ -93,14 +101,19 @@ at::Tensor swiglu_fwd(at::Tensor a, at::Tensor b) {
 }
 
 std::vector<at::Tensor> swiglu_bwd(at::Tensor dy, at::Tensor a, at::Tensor b) {
+  TORCH_CHECK(a.sizes() == b.sizes() && a.sizes() == dy.sizes() &&
+              a.scalar_type() == b.scalar_type() && a.scalar_type() == dy.scalar_type() &&
+              a.device() == b.device() && a.device() == dy.device(), "swiglu: gradiente incompatível");
   dy = dy.contiguous(); a = a.contiguous(); b = b.contiguous();
   auto da = at::empty_like(a);
   auto db = at::empty_like(b);
   const long numel = a.numel();
 #ifdef WITH_CUDA
   if (a.is_cuda()) {
+    const c10::cuda::CUDAGuard guard(a.device());
     ve_swiglu_bwd_launch(dtype_code(a), dy.data_ptr(), a.data_ptr(), b.data_ptr(), da.data_ptr(), db.data_ptr(),
-                         numel, at::cuda::getCurrentCUDAStream());
+                         numel, c10::cuda::getCurrentCUDAStream());
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
     return {da, db};
   }
 #endif

@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import os
 import warnings
-from typing import Optional
+from typing import Callable, Optional
 
 import torch
 
@@ -62,7 +62,8 @@ def _sample_video(vae, batch, device, path: str, fps: float) -> None:
 
 
 def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional[int] = None,
-              quiet: bool = False, stop_at: Optional[int] = None, init_from: Optional[str] = None) -> str:
+              quiet: bool = False, stop_at: Optional[int] = None, init_from: Optional[str] = None,
+              on_checkpoint: Optional[Callable[[int], None]] = None) -> str:
     C.seed_everything(int(cfg.get("seed", 0)))
     device = C.pick_device(cfg.get("device", "auto"))
     tcfg, dcfg = cfg["train"], cfg["data"]
@@ -82,11 +83,18 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
 
     total = int(max_steps or tcfg.get("steps", 1000))
     step = 0
+    accum = max(1, int(tcfg.get("grad_accum", 1)))
+    consumed = 0
+    batch_size = int(tcfg.get("batch_size", 1))
     state_path = os.path.join(out_dir, "trainer_state.pt")
     if resume and os.path.exists(state_path):
         C.load_weights(vae, os.path.join(out_dir, "vae.safetensors"), device=device)
         C.load_weights(disc, os.path.join(out_dir, "disc.safetensors"), device=device)
-        step = C.load_trainer_state(state_path, [opt, opt_d], [scaler, scaler_d])["step"]
+        state = C.load_trainer_state(state_path, [opt, opt_d], [scaler, scaler_d])
+        step = state["step"]
+        previous_batch = state["extra"].get("batch_size", batch_size)
+        consumed = state["extra"].get("consumed", step * accum) * previous_batch // batch_size
+        del state
         if not quiet:
             print(f"Continuando o treino do VAE do passo {step}.")
     elif init_from:
@@ -108,29 +116,30 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
                 warnings.warn("o discriminador de --init tem outro tamanho: ele começa do zero")
         if not quiet:
             print(f"Começando dos pesos de {init_from} (passo 0 de um plano novo).")
-    seed = int(cfg.get("seed", 0)) + step  # cada retomada sorteia outros clipes
-    loader = C.build_loader(data, int(tcfg.get("batch_size", 1)), int(dcfg.get("workers", 0)), seed=seed)
+    batches = C.training_batches(data, batch_size, int(dcfg.get("workers", 0)),
+                                 int(cfg.get("seed", 0)), consumed)
     C.write_json(os.path.join(out_dir, "config.json"), {"format": "visionengine.vae-run/1", "config": cfg})
     if not quiet:
         print(f"VAE: {count_params(vae) / 1e6:.1f} M parâmetros · discriminador {count_params(disc) / 1e6:.1f} M · "
               f"{device.type}{' ' + str(dtype).replace('torch.', '') if dtype else ''} · {len(data)} clipes")
 
-    accum = max(1, int(tcfg.get("grad_accum", 1)))
     kl_w, gan_w = float(tcfg.get("kl_weight", 1e-6)), float(tcfg.get("gan_weight", 0.1))
     disc_start = int(tcfg.get("disc_start", total // 2))
     clip = float(tcfg.get("grad_clip", 1.0))
     log = C.RunLog(out_dir, total, "Treino do VAE", start=step, every=int(tcfg.get("log_every", 10)), quiet=quiet)
-    batches = C.infinite(loader)
     fps = float(dcfg.get("fps", 12))
     sample_every = int(tcfg.get("sample_every", 0))
     save_every = int(tcfg.get("save_every", 1000))
     vae.train()
     disc.train()
 
-    def save(final: bool = False):
+    def save():
         C.save_weights(vae.state_dict(), os.path.join(out_dir, "vae.safetensors"), {"step": step, "kind": "vae"})
         C.save_weights(disc.state_dict(), os.path.join(out_dir, "disc.safetensors"), {"step": step, "kind": "disc"})
-        C.save_trainer_state(state_path, step, [opt, opt_d], [scaler, scaler_d])
+        C.save_trainer_state(state_path, step, [opt, opt_d], [scaler, scaler_d],
+                             C.training_progress(vae, dtype, consumed, batch_size, accum))
+        if on_checkpoint:
+            on_checkpoint(step)
 
     sample_warned = False
     limit = min(total, int(stop_at)) if stop_at else total
@@ -139,8 +148,11 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
         use_gan = step >= disc_start and gan_w > 0
         logs = {}
         last = None
+        if use_gan:
+            disc.requires_grad_(False)
         for _ in range(accum):
             batch = next(batches)
+            consumed += 1
             x = batch["video"].to(device, non_blocking=True)
             with C.autocast(device, dtype):
                 rec, mean, logvar = vae(x)
@@ -153,12 +165,10 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
             for k, v in parts.items():
                 logs[k] = logs.get(k, 0.0) + float(v) / accum
             last = (x, rec.detach())
-        scaler.unscale_(opt)
-        torch.nn.utils.clip_grad_norm_(vae.parameters(), clip)
-        scaler.step(opt)
-        scaler.update()
-        opt.zero_grad(set_to_none=True)
+        if C.optimizer_step(opt, scaler, vae.parameters(), clip) is None:
+            continue
         if use_gan:
+            disc.requires_grad_(True)
             x, rec = last
             with C.autocast(device, dtype):
                 d = d_hinge_loss(disc(x), disc(rec))
@@ -178,7 +188,7 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
                 if not sample_warned:
                     warnings.warn(f"não consegui gravar a amostra: {e}")
                     sample_warned = True
-        if step % save_every == 0 and step < total:
+        if step % save_every == 0 and step < limit:
             save()
     if step < total:  # parada no meio (stop_at): salva para o --resume
         save()
@@ -193,7 +203,7 @@ def train_vae(cfg: dict, out_dir: str, resume: bool = False, max_steps: Optional
         return out_dir
     shift, scale = calibrate_latents(vae, C.build_loader(data, int(tcfg.get("batch_size", 1)), 0, seed=1), device,
                                      int(tcfg.get("calib_batches", 16)), dtype)
-    save(final=True)
+    save()
     if not quiet:
         print(f"VAE pronto em {out_dir} (latentes: deslocamento {shift:.4f}, escala {scale:.4f}).")
     return out_dir

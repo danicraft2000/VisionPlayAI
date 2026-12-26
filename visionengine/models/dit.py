@@ -42,7 +42,7 @@ class DiTBlock(nn.Module):
 class VideoDiT(nn.Module):
     def __init__(self, in_ch: int = 16, dim: int = 384, depth: int = 12, heads: int = 6, text_dim: int = 256,
                  patch=(1, 2, 2), num_genres: int = 8, num_channels: int = 64, mlp_mult: float = 8 / 3,
-                 grad_checkpoint: bool = False):
+                 grad_checkpoint: bool = False, position_features: bool = False):
         super().__init__()
         self.in_ch, self.patch, self.dim, self.heads = in_ch, tuple(patch), dim, heads
         pt, ph, pw = self.patch
@@ -50,6 +50,8 @@ class VideoDiT(nn.Module):
         self.grad_checkpoint = grad_checkpoint
         # +1 canal por pedaço: máscara de "quadro de contexto"
         self.x_embed = nn.Linear(self.patch_dim + pt * ph * pw, dim)
+        # Posição absoluta além do RoPE relativo. A grade varia com a resolução.
+        self.position = nn.Linear(21, dim, bias=False) if position_features else None
         self.t_embed = TimestepEmbedder(dim)
         self.genre_embed = nn.Embedding(num_genres + 1, dim)     # 0 = sem gênero (para CFG)
         self.channel_embed = nn.Embedding(num_channels + 1, dim)  # 0 = sem canal
@@ -89,6 +91,11 @@ class VideoDiT(nn.Module):
         tokens, grid = self.patchify(x)
         mtok, _ = self.patchify(m)  # a máscara tem 1 canal: pt*ph*pw valores por token
         h = self.x_embed(torch.cat([tokens, mtok], dim=-1))
+        if self.position is not None:
+            axes = [torch.linspace(-1, 1, n, device=x.device) for n in grid]
+            xyz = torch.stack(torch.meshgrid(*axes, indexing="ij"), dim=-1).reshape(-1, 3)
+            angles = torch.cat([xyz * (torch.pi * f) for f in (.5, 1, 2)], dim=-1)
+            h = h + self.position(torch.cat([xyz, angles.sin(), angles.cos()], dim=-1))
         genre = torch.zeros(b, dtype=torch.long, device=x.device) if genre is None else genre
         channel = torch.zeros(b, dtype=torch.long, device=x.device) if channel is None else channel
         cvec = self.t_embed(t) + self.genre_embed(genre) + self.channel_embed(channel) + self.text_pool(text_pooled)

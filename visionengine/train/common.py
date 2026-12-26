@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import pickle
 import random
 import shutil
 import time
@@ -65,7 +66,9 @@ def amp_dtype(name: str, device: torch.device) -> Optional[torch.dtype]:
     if device.type != "cuda":
         return None
     if name == "auto":
-        return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        # Algumas versões do PyTorch incluem emulação de bf16 (ex.: T4).
+        native = torch.cuda.get_device_capability(device)[0] >= 8 and torch.cuda.is_bf16_supported()
+        return torch.bfloat16 if native else torch.float16
     return {"bf16": torch.bfloat16, "fp16": torch.float16}[name]
 
 
@@ -113,10 +116,20 @@ def set_lr(opt, lr: float) -> None:
         g["lr"] = lr * g.get("lr_mult", 1.0)
 
 
-def infinite(loader):
-    while True:
-        for batch in loader:
-            yield batch
+def optimizer_step(opt, scaler, params, clip: float):
+    """Não conta overflow de fp16 como treino, nem deixa a EMA avançar sem atualização."""
+    scaler.unscale_(opt)
+    norm = torch.nn.utils.clip_grad_norm_(params, clip)
+    if not torch.isfinite(norm):
+        opt.zero_grad(set_to_none=True)
+        if isinstance(scaler, _NoScaler) or scaler.get_scale() < 1e-6:
+            raise FloatingPointError("Gradiente não finito. Verifique os dados e a taxa de aprendizado.")
+        scaler.update(new_scale=scaler.get_scale() * .5)
+        return None
+    scaler.step(opt)
+    scaler.update()
+    opt.zero_grad(set_to_none=True)
+    return float(norm)
 
 
 # ---------- média móvel dos pesos (EMA) ----------
@@ -168,9 +181,21 @@ def load_weights(module: torch.nn.Module, path: str, strict: bool = True, device
     return list(getattr(res, "missing_keys", [])) + list(getattr(res, "unexpected_keys", []))
 
 
+def training_progress(model, dtype, consumed: int, batch_size: int, accum: int) -> dict:
+    device = next(model.parameters()).device
+    extra = {"consumed": consumed, "batch_size": batch_size, "grad_accum": accum,
+             "device": str(device), "amp": str(dtype) if dtype else "fp32"}
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+        extra.update(gpu=torch.cuda.get_device_name(device), peak_allocated=torch.cuda.max_memory_allocated(device))
+    return extra
+
+
 def save_trainer_state(path: str, step: int, opts: Iterable, scalers: Iterable, extra: Optional[dict] = None) -> None:
+    algo, keys, pos, has_gauss, cached = np.random.get_state()
     data = {"step": step, "opts": [o.state_dict() for o in opts], "scalers": [s.state_dict() for s in scalers],
-            "rng": {"torch": torch.get_rng_state(), "py": random.getstate(), "np": np.random.get_state()},
+            "rng": {"torch": torch.get_rng_state(), "py": random.getstate(),
+                    "np": (algo, keys.tolist(), pos, has_gauss, cached)},
             "extra": extra or {}}
     if torch.cuda.is_available():
         data["rng"]["cuda"] = torch.cuda.get_rng_state_all()
@@ -180,11 +205,21 @@ def save_trainer_state(path: str, step: int, opts: Iterable, scalers: Iterable, 
 
 
 def load_trainer_state(path: str, opts: Iterable, scalers: Iterable) -> dict:
-    data = torch.load(path, map_location="cpu", weights_only=False)
+    try:
+        data = torch.load(path, map_location="cpu", weights_only=True)
+    except pickle.UnpicklingError:
+        # Estados antigos guardavam o vetor do RNG como ndarray em vez de lista.
+        if not hasattr(torch.serialization, "safe_globals"):
+            raise
+        core = getattr(np, "_core", None) or np.core
+        with torch.serialization.safe_globals([core.multiarray._reconstruct, np.ndarray,
+                                               np.dtype, type(np.dtype(np.uint32))]):
+            data = torch.load(path, map_location="cpu", weights_only=True)
     for o, s in zip(opts, data["opts"]):
         o.load_state_dict(s)
     for sc, s in zip(scalers, data["scalers"]):
-        sc.load_state_dict(s)
+        if s:  # bf16 -> fp16 numa nova sessão do Colab começa com um scaler novo
+            sc.load_state_dict(s)
     rng = data.get("rng", {})
     if "torch" in rng:
         torch.set_rng_state(rng["torch"])
@@ -252,6 +287,9 @@ def build_dataset(dcfg: dict, channel_ids: Optional[dict] = None, num_channels: 
     size = tuple(dcfg.get("size", (64, 64)))
     frames = int(dcfg.get("frames", 17))
     src = dcfg.get("source", "synthetic")
+    if src == "landscapes":
+        from ..data.landscapes import Landscapes
+        return Landscapes(int(dcfg.get("synthetic_n", 128)), frames, size, int(dcfg.get("seed", 0)))
     if src == "synthetic":
         return SyntheticBroadcastDataset(n=int(dcfg.get("synthetic_n", 1024)), frames=frames, size=size,
                                          seed=int(dcfg.get("seed", 0)), genres=dcfg.get("genres"),
@@ -264,7 +302,7 @@ def build_dataset(dcfg: dict, channel_ids: Optional[dict] = None, num_channels: 
         return VideoClipDataset(man, frames=frames, size=size, fps=float(dcfg.get("fps", 12)),
                                 seed=int(dcfg.get("seed", 0)), channel_ids=channel_ids,
                                 patch=dcfg.get("patch"), flip=bool(dcfg.get("flip", False)))
-    raise ValueError(f"data.source desconhecido: {src} (use synthetic ou manifest)")
+    raise ValueError(f"data.source desconhecido: {src} (use landscapes, synthetic ou manifest)")
 
 
 def build_loader(dataset, batch_size: int, workers: int = 0, shuffle: bool = True, seed: int = 0):
@@ -277,3 +315,26 @@ def build_loader(dataset, batch_size: int, workers: int = 0, shuffle: bool = Tru
     return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, num_workers=workers, collate_fn=collate,
                       drop_last=len(dataset) >= batch_size, persistent_workers=workers > 0, generator=g,
                       pin_memory=torch.cuda.is_available())
+
+
+def training_batches(dataset, batch_size: int, workers: int, seed: int, consumed: int):
+    """Retoma a permutação da época sem decodificar os vídeos já lidos."""
+    from torch.utils.data import DataLoader
+
+    from ..data.dataset import collate
+
+    n = len(dataset)
+    if not n or batch_size < 1:
+        raise ValueError("O treino precisa de dados e lote positivo")
+    per_epoch = max(1, n // batch_size)
+
+    def shuffled():
+        epoch, offset = divmod(consumed, per_epoch)
+        while True:
+            indices = torch.randperm(n, generator=torch.Generator().manual_seed(seed + epoch)).tolist()
+            for i in range(offset, per_epoch):
+                yield indices[i * batch_size:(i + 1) * batch_size]
+            epoch, offset = epoch + 1, 0
+
+    return iter(DataLoader(dataset, batch_sampler=shuffled(), collate_fn=collate, num_workers=workers,
+                           generator=torch.Generator().manual_seed(seed), pin_memory=torch.cuda.is_available()))

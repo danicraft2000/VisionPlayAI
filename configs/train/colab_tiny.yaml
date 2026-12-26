@@ -1,0 +1,40 @@
+# Modelo experimental treinado do zero. Uma janela = 17 quadros a 8 fps.
+inherit: [../model/vae_tiny.yaml, ../model/dit_tiny.yaml]
+device: cuda
+seed: 42
+model:
+  # Compressão 4× no espaço e no tempo. 5 × 8 × 14 tokens por janela.
+  vae: {base: 12, mults: [1, 2, 2], time_down: [true, true]}
+  text:
+    max_len: 16
+  dit:
+    position_features: true
+data:
+  source: landscapes
+  size: [112, 64]
+  frames: 17
+  fps: 8
+  synthetic_n: 128
+  seed: 17
+  workers: 0
+  cache_latents: 1
+  cache_batch_size: 2
+train:
+  vae_steps: 600
+  dit_steps: 4800
+  batch_size: 2
+  dit_batch_size: 4
+  grad_accum: 1
+  lr: 4.0e-4
+  warmup: 30
+  precision: auto
+  grad_clip: 1.0
+  kl_weight: 1.0e-6
+  gan_weight: 0
+  calib_batches: 8
+  ema_decay: 0.99
+  cond_dropout: 0.1
+  context_prob: 0.0
+  log_every: 25
+  save_every: 200
+  sample_every: 0
