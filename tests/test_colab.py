@@ -117,6 +117,7 @@ def test_restore_previous_after_truncation(tiny, tmp_path):
 @pytest.mark.slow
 def test_tiny_experiment_mp4(tiny, tmp_path):
     from conftest import HAS_FFMPEG
+    from scripts.evaluate_landscapes import evaluate
     from visionengine.experiment import render, train_experiment
     if not HAS_FFMPEG:
         pytest.skip("FFmpeg ausente")
@@ -126,6 +127,9 @@ def test_tiny_experiment_mp4(tiny, tmp_path):
     assert info["decoded_frames"] == 5 and info["codec"] == "h264"
     assert info["model_size"] == [48, 32]
     assert info["device"] == "cpu" and (tmp_path / "video.mp4").stat().st_size > 0
+    metrics = evaluate(tmp_path, count=2)
+    assert metrics["last_train_seed"] < metrics["held_out_seed"]
+    assert 0 <= metrics["trained_l1"] < float("inf") and metrics["trained_l1"] != metrics["untrained_l1"]
 
 
 def test_refuses_mixed_checkpoints(tiny, tmp_path):
