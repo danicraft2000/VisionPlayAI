@@ -8,6 +8,8 @@ Streaming com canais de TV 24 horas gerados por IA. É um projeto **Beta, indepe
 
 > Inspirado na experiência de plataformas de vídeo e de TV, com visual e marca próprios. Não tem relação com YouTube, Globoplay ou qualquer emissora. Os canais de demonstração e a programação deles são fictícios.
 
+[Treinar o primeiro vídeo pelo tablet com o Colab](#treinar-o-primeiro-vídeo-pelo-tablet)
+
 ## O que tem neste repositório
 
 | Pasta | O que é |
@@ -62,6 +64,74 @@ worker 24 h: gera cada episódio 2 h antes · confere créditos · sem créditos
 | Gerador de vídeos longos (janelas com contexto, corte seco por plano) | `pipeline.py` |
 | Canal: pacote, espelho, grade 24 h e worker | `channel/` |
 | Créditos e antifraude (registro encadeado por SHA-256) | `credits.py`, `configs/plans.yaml`, `configs/fraud.yaml` |
+
+## Treinar o primeiro vídeo pelo tablet
+
+[**Abrir o VisionEngine no Google Colab**](https://colab.research.google.com/github/danicraft2000/VisionPlayAI/blob/9d61a7111b2f063c1b480802482d6ff52b3bd24a/notebooks/VisionEngine_Colab.ipynb) · [Ver notebook](notebooks/VisionEngine_Colab.ipynb) · [Receita YAML](configs/train/colab_tiny.yaml)
+
+1. Abra o notebook no Chrome. No Android, ative **Site para computador** se os menus ficarem escondidos.
+2. Em **Ambiente de execução → Alterar tipo de ambiente de execução**, escolha uma GPU gratuita disponível, como T4. O Colab pode limitar a cota e a duração da sessão. O código não contrata servidores nem compra créditos.
+3. Execute as células em ordem. Confirme a GPU, confira o código da versão fixada e, se quiser persistência, autorize a montagem do Drive. Só dê acesso a notebooks de confiança.
+4. Escolha uma legenda, por exemplo `lua subindo sobre as montanhas`, e uma semente. Baixe o MP4, os pesos ou o relatório. Para testar outra legenda basta repetir a etapa de geração. Guarde a amostra anterior antes de substituí-la.
+
+### O que o experimento aprende
+
+O [conjunto de treino](visionengine/data/landscapes.py) cria 128 clipes de sol ou lua sobre o mar ou as montanhas. As cores, a posição e a fase das ondas variam. O VAE aprende a reconstruir 17 quadros de 112 × 64, comprimindo 4× em cada eixo espacial e no tempo. Cada clipe vira 5 × 8 × 14 tokens para o DiT. Além da posição relativa RoPE, esta receita usa coordenadas absolutas de espaço e tempo. O tokenizer BPE e o Transformer de texto também são próprios.
+
+O gerador tem **980.558 parâmetros** na configuração padrão de paisagens, incluindo o codificador de texto. A receita faz **600 atualizações do VAE e 4.800 do DiT**, com pesos iniciados do zero. Durante a geração, o [pipeline](visionengine/pipeline.py) lê apenas a configuração de inferência, o tokenizer e os pesos SafeTensors. A amostragem parte de ruído e usa a legenda. O FFmpeg codifica o resultado silencioso em H.264, 8 fps, 2,125 s. A exibição ampliada para 448 × 256 não acrescenta detalhes aprendidos. O objetivo é distinguir quatro cenas simples. Ainda pode haver borrões, cintilação e formas imprecisas.
+
+Para experimentar seus próprios vídeos, coloque clipes de sua autoria em uma pasta exclusiva do Drive, com nomes como `ondas_azuis.mp4`. Indique a pasta na etapa 3 e escolha outro nome de experimento. Os nomes viram legendas no manifesto JSON. Mantenha os arquivos inalterados ao retomar. Para dados licenciados de terceiros, use o manifesto com a licença correspondente nas instruções da CLI abaixo.
+
+### Avaliar a reconstrução
+
+Depois do treino, execute o avaliador na raiz do repositório. Substitua `runs/paisagens` pelo caminho da pasta persistente.
+
+```bash
+python -m scripts.evaluate_landscapes runs/paisagens
+```
+
+O [avaliador](scripts/evaluate_landscapes.py) compara o VAE na inicialização e após o treino. Mede o erro absoluto médio de reconstrução dos pixels, com os dados na escala de −1 a 1, usando a média do posterior sem amostrar ruído. Os 16 clipes de avaliação têm sementes diferentes das usadas no treino, mas seguem as mesmas quatro legendas e regras visuais. A métrica não avalia se o DiT entende texto livre.
+
+### Resultado medido em CPU
+
+Na revisão `826d4e5`, executei a receita completa com `--set device=cpu`, PyTorch 2.8.0+cpu e BF16. O VAE completou 600 atualizações em 493 s e o DiT, 4.800 em 224 s. O erro de reconstrução do VAE nos 16 clipes de avaliação caiu de 0,4346 para 0,0299. O erro quadrático de velocidade do DiT foi 1,8959 nas primeiras 25 atualizações e 0,0357 nas últimas 25.
+
+Com semente 17, gênero `documentario`, CFG 1,6 e 32 passos de Heun, as quatro legendas produziram quatro vídeos de 17 quadros. O sol e a lua subiram sobre horizontes distintos, com contornos ainda suaves. Os kernels CUDA e Triton foram compilados separadamente. **A execução em GPU continua sem verificação neste ambiente**, que não tem uma placa NVIDIA.
+
+### O que fica salvo
+
+Os arquivos ficam em `MyDrive/VisionEngine/<experimento>/` ou na pasta passada a `--out`.
+
+| Arquivo | Conteúdo |
+|---|---|
+| `plan.json` | Receita resolvida. Mudanças de configuração exigem outra pasta. |
+| `vae-*.zip`, `dit-*.zip` | Duas gerações por etapa, salvas a cada 200 atualizações e no fim. Cada ZIP inclui pesos, estado do AdamW, escala do FP16, geradores aleatórios e posição no conjunto de dados. |
+| `vae.jsonl`, `dit.jsonl` | Médias das perdas do treino por intervalo. Não medem a qualidade em dados inéditos. |
+| `training.json` | Dispositivo, medições dos kernels, precisão, atualizações e memória por etapa. Uma etapa já completa informa o passo recuperado. |
+| `model/` | Apenas os arquivos necessários para inferência, sem o otimizador. |
+| `video.mp4`, `video.json` | Última amostra, legenda, semente, dimensões, quantidade de quadros decodificados e variação média entre eles. |
+
+Em caso de queda, reconecte a GPU e execute o mesmo notebook desde o início, com o mesmo Drive e nome. O treino abre o último ZIP íntegro, verifica o passo do AdamW e dos pesos e refaz o cache local quando necessário. Uma interrupção pode perder o trabalho após o último salvamento completo. Não execute duas sessões na mesma pasta. A troca de GPU ou precisão pode mudar resultados numéricos.
+
+### Verificar CUDA e executar sem o notebook
+
+Em Linux com GPU NVIDIA, use um PyTorch com CUDA e o Triton correspondente, além de CUDA Toolkit com `nvcc`, compilador C++, Ninja, FFmpeg e ffprobe. No Colab o notebook preserva o PyTorch do ambiente. Execute estes comandos na raiz deste repositório.
+
+```bash
+python -m visionengine.cuda_check
+python -m visionengine.experiment --out runs/paisagens
+python -m visionengine.experiment --out runs/paisagens --render-only --prompt "sol nascendo sobre o mar" --seed 17
+```
+
+O [teste CUDA](visionengine/cuda_check.py) exige produto matricial em precisão mista, gradiente finito, extensão C++ compilada com CUDA, Triton sem interpretador e comparação numérica de quatro operações e seus gradientes na GPU. A sincronização expõe erros assíncronos. O teste integrado `python -m pytest tests/test_colab.py::test_cuda_train_and_render -rs` exige GPU real e fica marcado como ignorado se ela não existir. Compilar kernels ou listar uma placa não comprova a execução do treino.
+
+A receita usa BF16 com suporte nativo, ou FP16 com GradScaler. Com menos de 6 GiB livres, reduz o microlote para 1 e recalcula ativações do DiT na volta. Em falta de memória, tenta retomar com microlote menor e mais acumulação. Se o lote mínimo não couber, libere a GPU ou use uma receita menor em outra pasta. Para ampliar, ajuste dimensões, camadas e passos no YAML. Mantenha a largura e a altura múltiplas de 8 para esta receita e o número de quadros na forma 1 + 4k.
+
+Este comando roda um **teste separado em CPU** com apenas quatro atualizações por etapa.
+
+```bash
+python -m visionengine.experiment --out runs/teste-cpu --set device=cpu --set train.vae_steps=4 --set train.dit_steps=4
+```
 
 ## Começo rápido
 
